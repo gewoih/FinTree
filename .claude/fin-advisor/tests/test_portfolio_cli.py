@@ -26,7 +26,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         report = json.loads(out)
         self.assertEqual(set(report), {"date", "total", "reserve", "frozen", "long_term", "classes",
-                                       "issuers_over_limit", "split", "stress", "sale_tax", "fi", "tax", "warnings"})
+                                       "issuers_over_limit", "split", "rebalance", "stress", "sale_tax", "fi", "tax", "warnings"})
         self.assertEqual(report["split"]["marker"], "[пополнения] Резерв=17; Акции=69; Облигации=14")
         self.assertEqual(report["reserve"], {"value": 80000, "target": 100000, "surplus": 0})
         self.assertEqual(report["date"], "2026-01-31")

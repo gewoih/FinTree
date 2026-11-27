@@ -16,7 +16,7 @@ from datetime import date
 from finmetrics.__main__ import FINANCE_DIR, _config_path
 from finmetrics.config import load_config
 
-from .calc import allocation, contribution_split
+from .calc import allocation, contribution_split, rebalance_to_target
 from .model import PortfolioError, load_policy, load_snapshot
 from .scenarios import fi_compare, sale_tax, stress
 
@@ -96,9 +96,11 @@ def _report(snapshot, policy, args) -> dict:
         "classes": [asdict(c) for c in alloc.classes],
         "issuers_over_limit": alloc.issuers_over_limit,
         "split": asdict(split),
+        "rebalance": [{"id": i, "name": n, "amount": a} for i, n, a in rebalance_to_target(alloc)],
         "stress": stress(alloc, policy),
         "sale_tax": sale_tax(snapshot, policy),
-        "fi": fi_compare(cfg, alloc, policy, monthly_saving=args.contribution),
+        "fi": fi_compare(cfg, alloc, policy, monthly_saving=args.contribution,
+                         start_month=snapshot.day.strftime("%Y-%m")),
         "tax": asdict(policy.tax),
         "warnings": list(snapshot.warnings),
     })

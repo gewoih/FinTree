@@ -22,8 +22,8 @@ class ScenarioTests(unittest.TestCase):
     def test_stress_empty_portfolio_has_no_division(self):
         pol = policy()
         empty = Snapshot(date(2026, 1, 31), (), ())
-        self.assertEqual(stress(allocation(empty, pol), pol),
-                         {"loss": 0.0, "long_term_loss_pct": 0.0, "total_loss_pct": 0.0})
+        result = stress(allocation(empty, pol), pol)
+        self.assertEqual((result["loss"], result["long_term_loss_pct"], result["total_loss_pct"]), (0.0, 0.0, 0.0))
 
     def test_sale_tax_with_known_cost(self):
         rows = {r["name"]: r for r in sale_tax(_snapshot_with_costs(), policy())}

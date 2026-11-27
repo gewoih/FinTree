@@ -71,6 +71,12 @@ def _class_state(cls, value: float, long_term: float, monthly_invest: float, pol
                       "sale_candidate" if sale else "over", months)
 
 
+def rebalance_to_target(alloc: Allocation) -> tuple[tuple[str, str, float], ...]:
+    """Сколько купить (+) или продать (−) в каждом классе, чтобы долгосрочный капитал встал ровно в целевые доли
+    без новых денег. Нужен, когда владелец решил приводить портфель продажами (например, внутри ИИС)."""
+    return tuple((s.id, s.name, s.target * alloc.long_term - s.value) for s in alloc.classes)
+
+
 @dataclass(frozen=True)
 class SplitItem:
     id: str
