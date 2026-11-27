@@ -306,13 +306,44 @@ def _last_full_months(today: date, count: int) -> list[str]:
 
 # --- срок до финансовой независимости (используется разбором портфеля) --------------
 
-def months_to_fi(cfg: Config, capital: float, monthly_saving: float) -> float:
-    rate = cfg.fi.real_return / 12
+def months_to_fi(cfg: Config, capital: float, monthly_saving: float, start_month: str | None = None) -> float:
+    """Месяцев до целевого капитала.
+
+    Если в конфиге заданы траты (`fi.monthly_expenses`) и известен месяц старта, взнос каждого месяца —
+    ожидаемая зарплата минус траты: траты постоянны в реальных деньгах, прибавки идут в накопления.
+    Иначе взнос `monthly_saving` раз в год растёт вместе с зарплатой."""
+    fi = cfg.fi
+    if fi.real_return is None:
+        raise ValueError("Модель независимости: не задана реальная доходность")
+    rate = fi.real_return / 12
+    by_salary = fi.monthly_expenses is not None and start_month is not None and bool(cfg.expected_salary)
     for month in range(1, 12 * 100 + 1):
         before = capital
+        if by_salary:
+            salary = projected_salary(cfg, _add_months(start_month, month - 1))
+            monthly_saving = max(0.0, salary - fi.monthly_expenses)
         capital = capital * (1 + rate) + monthly_saving
-        if capital >= cfg.fi.target_capital:
-            return month - 1 + (cfg.fi.target_capital - before) / (capital - before)
-        if month % 12 == 0:
-            monthly_saving *= 1 + cfg.fi.salary_growth
+        if capital >= fi.target_capital:
+            return month - 1 + (fi.target_capital - before) / (capital - before)
+        if not by_salary and month % 12 == 0:
+            monthly_saving *= 1 + fi.salary_growth
     return float(12 * 100)
+
+
+def projected_salary(cfg: Config, month: str) -> float:
+    """Ожидаемая зарплата месяца: по `expected_salary`, после последней записи — с ростом `salary_growth` раз в год."""
+    last_from, last_value = cfg.expected_salary[-1]
+    if month < last_from:
+        return expected_monthly_salary(cfg, month)
+    return last_value * (1 + cfg.fi.salary_growth) ** (_months_between(last_from, month) // 12)
+
+
+def _add_months(month: str, count: int) -> str:
+    year, mon = map(int, month.split("-"))
+    index = year * 12 + mon - 1 + count
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def _months_between(start: str, end: str) -> int:
+    (y1, m1), (y2, m2) = (map(int, start.split("-")), map(int, end.split("-")))
+    return (y2 - y1) * 12 + (m2 - m1)

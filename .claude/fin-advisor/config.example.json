@@ -5,5 +5,5 @@
   "paydays": [10, 25],
   "salary_category": "Зарплата",
   "expected_salary": [{ "from": "2026-01", "monthly": 100000 }],
-  "fi": { "target_capital": 30000000, "start_capital": 1000000, "real_return": 0.04, "salary_growth": 0.03 }
+  "fi": { "target_capital": 30000000, "salary_growth": 0.03, "monthly_expenses": 60000 }
 }

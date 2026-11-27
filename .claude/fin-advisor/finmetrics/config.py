@@ -10,9 +10,12 @@ from datetime import date
 @dataclass(frozen=True)
 class FiParams:
     target_capital: float
-    start_capital: float
-    real_return: float
     salary_growth: float
+    # Реальные траты в месяц. Заданы — взнос = зарплата − траты (прибавки идут в накопления);
+    # не заданы — взнос растёт вместе с зарплатой, то есть траты растут тоже.
+    monthly_expenses: float | None = None
+    real_return: float | None = None  # разбор портфеля берёт доходность из долей политики
+    start_capital: float | None = None  # расчётом не используется: капитал берётся из снимка портфеля
 
 
 @dataclass(frozen=True)
@@ -49,8 +52,13 @@ def _from_dict(raw: dict) -> Config:
         expected_salary=sorted((e["from"], float(e["monthly"])) for e in raw.get("expected_salary", [])),
         fi=FiParams(
             target_capital=float(fi["target_capital"]),
-            start_capital=float(fi["start_capital"]),
-            real_return=float(fi["real_return"]),
             salary_growth=float(fi["salary_growth"]),
+            monthly_expenses=_optional_float(fi.get("monthly_expenses")),
+            real_return=_optional_float(fi.get("real_return")),
+            start_capital=_optional_float(fi.get("start_capital")),
         ) if fi else None,
     )
+
+
+def _optional_float(value) -> float | None:
+    return None if value is None else float(value)
