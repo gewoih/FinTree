@@ -26,10 +26,6 @@
   **Fix:** Вычислять индекс перцентиля от фактической длины массива симуляций.
   **Files:** `FinTree.Application/Analytics/Services/ForecastService.cs` lines 132–134
 
-- [ ] `FT-TODO-070` Деплой срабатывает на push в `main`, а основная ветка — `master`: автодеплоя по push нет, только ручной `workflow_dispatch`.
-  **Fix:** Решить, какая ветка деплоится, и привести `on.push.branches` в соответствие.
-  **Files:** `.github/workflows/main.yml`
-
 - [ ] `FT-TODO-071` Образы собираются прямо на прод-сервере (`up -d --build`): build cache и слои забивают диск 14G и грузят 2GB RAM без swap. Логин в Docker Hub уже есть, но не используется.
   **Fix:** Собирать и пушить образы в CI (GitHub-hosted runner), на сервере только `docker compose pull && up -d`.
   **Files:** `.github/workflows/main.yml`, `compose.yaml`
@@ -49,8 +45,10 @@
   **Fix:** Отрицательная норма сбережений должна ограничивать балл сверху; найти, почему backend не считает delta при наличии предыдущего балла.
   **Files:** `react-app/src/components/analytics/models.ts:166-205`, backend-расчёт global score
 
-- [ ] `FT-TODO-076` Deploy-workflow `.github/workflows/main.yml` срабатывает на push в `main`, а в репозитории только `master` — автодеплой не запускается, работает только ручной `workflow_dispatch`. Если автодеплой нужен — поменять ветку на `master`; если нет — убрать триггер `push`, чтобы не вводил в заблуждение.
-
 - [ ] `FT-TODO-077` Личный инструмент `.claude/fin-advisor/finportfolio`: слабая валидация входов и погрешности на границах (по независимому ревью 16.11.2026): `fx` = 0, строковые `stated_total`/`cost`, NaN в стоимости и `--contribution`, пустой `accounts`, отрицательный `target`, `"new_money": "false"` читается как `True`; деление на ноль при `target: 0` и `tolerance_pp: 0`; доля ровно на границе допуска (0.55 при цели 0.5 и допуске 5) из-за float даёт `over` вместо `ok`; `_invest_plan` при недоступном API добавляет до ~60 с повторов к отчёту.
   **Fix:** Строгая проверка типов и диапазонов в `model.py`, округление отклонения перед сравнением в `calc.py`, один запрос ретроспективы без повторов в `_invest_plan`.
   **Files:** `.claude/fin-advisor/finportfolio/model.py`, `.claude/fin-advisor/finportfolio/calc.py`, `.claude/fin-advisor/finmetrics/__main__.py`
+
+- [ ] `FT-TODO-080` `.claude/fin-advisor`: новые ветки без своих тестов — предел просадки (`max_drawdown`, `stress.within_limit`), сценарии просадки (`scenarios`, валидация `moves`), план `rebalance`, модель срока от трат (`fi.monthly_expenses`, `projected_salary`). Существующие 115 тестов проходят; новые не писались (тесты — только по просьбе владельца).
+  **Fix:** Тесты на `stress` со `scenarios`, на валидацию `max_drawdown` и сценариев, на `rebalance_to_target` и на `months_to_fi` со сменой зарплаты по `expected_salary`.
+  **Files:** `.claude/fin-advisor/tests/test_portfolio_calc.py`, `.claude/fin-advisor/tests/test_portfolio_scenarios.py`, `.claude/fin-advisor/tests/test_metrics.py`
