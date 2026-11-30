@@ -1,4 +1,4 @@
-"""Сборка единого JSON-отчёта, который читают навыки fin-weekly / fin-payday / fin-monthly-review."""
+"""Сборка JSON-отчётов: недельного (fin-weekly / fin-payday / fin-monthly-review) и месячного (fin-monthly)."""
 
 from dataclasses import asdict
 from datetime import date, timedelta
@@ -6,17 +6,19 @@ from datetime import date, timedelta
 from .config import Config
 from .metrics import (
     Tx,
-    carried_gap,
-    fx_effect,
     category_history,
-    month_key,
+    month_bounds,
+    month_category_history,
+    month_operations,
+    month_totals,
+    monthly_history,
     month_outlook,
     ops_context,
     weekly_totals,
     expected_monthly_salary,
-    savings_counter,
     week_operations,
     week_summary,
+    _add_months,
 )
 
 WEEKS_PER_MONTH = 4.33
@@ -44,6 +46,12 @@ def parse_invest_split(plan_text: str | None) -> list[tuple[str, int]] | None:
     return pairs if sum(p for _, p in pairs) == 100 else None
 
 
+def month_budget(cfg: Config, month: str) -> float:
+    """Сколько можно потратить за месяц, сохранив долю правила: ожидаемая зарплата без доли накоплений.
+    Месяцы независимы: недобор и перевыполнение на следующий месяц не переносятся."""
+    return expected_monthly_salary(cfg, month) * (1 - cfg.save_rate)
+
+
 def _round(value):
     return round(value, 2) if isinstance(value, float) else value
 
@@ -59,19 +67,11 @@ def _plain(obj):
 
 
 def build_report(txs: list[Tx], cfg: Config, today: date, invest_plan: str | None = None) -> dict:
-    counter = savings_counter(txs, cfg, until=today)
-    carried = carried_gap(txs, cfg, today)
-    month = month_key(today)
     outlook = month_outlook(txs, cfg, today)
-    # Отставание для вердикта: долг прошлых месяцев + перерасход текущего месяца относительно его цели.
-    # counter.gap внутри месяца не учитывает ещё не пришедшую зарплату и поэтому для вердикта не годится.
-    verdict_gap = carried + max(0.0, -outlook.can_spend)
-    weekly_limit = (expected_monthly_salary(cfg, month) * (1 - cfg.save_rate) - verdict_gap / 3) / WEEKS_PER_MONTH
     recent_start = today - timedelta(days=RECENT_SALARY_DAYS - 1)
     recent_salary = sum(t.amount for t in txs if t.kind == "Income" and t.category == cfg.salary_category
                         and recent_start <= t.day <= today)
 
-    fx = fx_effect(txs, cfg, today)
     split = parse_invest_split(invest_plan)
     invest_split = None if split is None else [
         {"name": name, "percent": percent, "amount": recent_salary * cfg.save_rate * percent / 100}
@@ -79,19 +79,40 @@ def build_report(txs: list[Tx], cfg: Config, today: date, invest_plan: str | Non
 
     return _plain({
         "today": today,
-        "counter": asdict(counter),
-        "carried_gap": carried,
-        "verdict_gap": verdict_gap,
-        "suggested_weekly_limit": weekly_limit,
         "recent_salary": recent_salary,
         "recent_salary_to_save": recent_salary * cfg.save_rate,
         "outlook": asdict(outlook),
         "week": asdict(week_summary(txs, cfg, today)),
         "invest_split": invest_split,
-        "fx": asdict(fx) if fx else None,
         "ops": [asdict(o) for o in week_operations(txs, today)],
         "ops_context": ops_context(txs, today),
         "weekly_totals": weekly_totals(txs, today),
         "category_history": category_history(txs, today),
         "rule_active": today >= cfg.start_date,
+    })
+
+
+def build_month_report(txs: list[Tx], cfg: Config, month: str) -> dict:
+    """Итоги месяца `YYYY-MM` для навыка fin-monthly. Только факты: что считать обычным месяцем,
+    регулярным платежом или серией покупок, решает агент."""
+    _, end = month_bounds(month)
+    rule_active = end >= cfg.start_date
+    next_month = _add_months(month, 1)
+    budget = month_budget(cfg, next_month)
+    return _plain({
+        "month": month,
+        "rule_active": rule_active,
+        "save_rate_rule": cfg.save_rate,
+        "totals": month_totals(txs, cfg, month),
+        "history": monthly_history(txs, cfg, month),
+        "categories": month_category_history(txs, month),
+        "ops": [asdict(o) for o in month_operations(txs, month)],
+        "next_month": {
+            "month": next_month,
+            "expected_salary": expected_monthly_salary(cfg, next_month),
+            "target": expected_monthly_salary(cfg, next_month) * cfg.save_rate,
+            "budget": budget,
+            "weekly_budget": budget / WEEKS_PER_MONTH,
+        },
+        "fi_monthly_expenses": cfg.fi.monthly_expenses if cfg.fi else None,
     })

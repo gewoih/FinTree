@@ -52,3 +52,15 @@
 - [ ] `FT-TODO-080` `.claude/fin-advisor`: новые ветки без своих тестов — предел просадки (`max_drawdown`, `stress.within_limit`), сценарии просадки (`scenarios`, валидация `moves`), план `rebalance`, модель срока от трат (`fi.monthly_expenses`, `projected_salary`). Существующие 115 тестов проходят; новые не писались (тесты — только по просьбе владельца).
   **Fix:** Тесты на `stress` со `scenarios`, на валидацию `max_drawdown` и сценариев, на `rebalance_to_target` и на `months_to_fi` со сменой зарплаты по `expected_salary`.
   **Files:** `.claude/fin-advisor/tests/test_portfolio_calc.py`, `.claude/fin-advisor/tests/test_portfolio_scenarios.py`, `.claude/fin-advisor/tests/test_metrics.py`
+
+- [ ] `FT-TODO-081` «Прогноз расходов» для прошлого месяца: линия «Базовый уровень» считается как среднее на сегодня (`nowUtc`), а не на конец выбранного месяца — при просмотре старых месяцев база «плавает» и не соответствует тому времени.
+  **Fix:** Передавать в `GetAverageDailyExpenseAsync` конец выбранного месяца для прошлых месяцев.
+  **Files:** `FinTree.Application/Analytics/Services/ForecastService.cs` (расчёт `baselineDailyRate`)
+
+- [ ] `FT-TODO-082` Линия «Медианный прогноз» на деле — 60-й процентиль (`simTotals[6_000]`), коридор — P35–P85. Подпись вводит в заблуждение.
+  **Fix:** Либо брать P50, либо переименовать в «Ожидаемый прогноз» и пояснить сдвиг в подсказке.
+  **Files:** `FinTree.Application/Analytics/Services/ForecastService.cs`, `react-app/src/components/analytics/ForecastCard.tsx`
+
+- [ ] `FT-TODO-083` `.claude/fin-advisor`: месячный отчёт без своих тестов — `month_totals`, `monthly_history`, `month_category_history`, `month_budget`, `build_month_report` и рендер страницы `monthpage.render` (проверка групп: дубли, не расходы, ровно одна `rest`). Существующие 96 тестов проходят; новые не писались (тесты — только по просьбе владельца).
+  **Fix:** Тесты на бюджет месяца, на границы месяца и `before_rule`, на валидацию групп и экранирование текстов страницы.
+  **Files:** `.claude/fin-advisor/tests/test_metrics.py`, `.claude/fin-advisor/tests/test_report.py`, новый `.claude/fin-advisor/tests/test_monthpage.py`

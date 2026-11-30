@@ -17,17 +17,6 @@ class Tx:
     description: str
     currency: str = ""  # валюта операции (код); пусто — неизвестна
     original: float = 0.0  # сумма в этой валюте
-    exact_rate: bool = False  # курс пересчёта в базовую валюту точный (не «приблизительный»)
-
-
-@dataclass(frozen=True)
-class Counter:
-    salary: float
-    income: float
-    expenses: float
-    saved: float
-    target: float
-    gap: float
 
 
 @dataclass(frozen=True)
@@ -65,7 +54,6 @@ def parse_transactions(raw: list[dict], categories: dict[str, str], tz_offset_ho
             description=(item.get("description") or "").strip(),
             currency=item.get("originalCurrencyCode") or "",
             original=float(item.get("originalAmount") or 0.0),
-            exact_rate=item.get("isApproximateConversion") is False,
         ))
     return result
 
@@ -102,7 +90,7 @@ def _between(txs, start: date, end: date) -> list[Tx]:
     return [t for t in txs if start <= t.day <= end]
 
 
-# --- правило сбережений ------------------------------------------------------------
+# --- правило сбережений (ориентир доли накоплений; месяцы независимы) ------------------------------------------------------------
 
 def expected_monthly_salary(cfg: Config, month: str) -> float:
     value = 0.0
@@ -110,23 +98,6 @@ def expected_monthly_salary(cfg: Config, month: str) -> float:
         if start_month <= month:
             value = monthly
     return value
-
-
-def savings_counter(txs: list[Tx], cfg: Config, until: date) -> Counter:
-    period = _between(txs, cfg.start_date, until)
-    salary = _sum(period, "Income", lambda t: t.category == cfg.salary_category)
-    income = _sum(period, "Income")
-    expenses = _sum(period, "Expense")
-    saved = income - expenses
-    target = salary * cfg.save_rate
-    return Counter(salary=salary, income=income, expenses=expenses, saved=saved, target=target, gap=target - saved)
-
-
-def carried_gap(txs: list[Tx], cfg: Config, today: date) -> float:
-    prev_end = _prev_month_end(today)
-    if prev_end < cfg.start_date:
-        return 0.0
-    return savings_counter(txs, cfg, until=prev_end).gap
 
 
 def month_outlook(txs: list[Tx], cfg: Config, today: date) -> Outlook:
@@ -179,7 +150,10 @@ def _last_full_week(today: date) -> tuple[date, date]:
 
 def week_operations(txs: list[Tx], today: date) -> list[WeekOp]:
     """Все операции прошлой полной недели (расходы и доходы) с заметками — сырьё для поиска паттернов."""
-    start, end = _last_full_week(today)
+    return _operations(txs, *_last_full_week(today))
+
+
+def _operations(txs: list[Tx], start: date, end: date) -> list[WeekOp]:
     ops = []
     for t in sorted(_between(txs, start, end), key=lambda t: t.day):
         converted = t.original > 0 and abs(t.original - t.amount) > 0.5
@@ -235,73 +209,77 @@ def category_history(txs: list[Tx], today: date, weeks: int = HISTORY_WEEKS) -> 
     }
 
 
-FX_WINDOW_DAYS = 28
-FX_MIN_OPERATIONS = 3
-FX_MIN_CHANGE_PCT = 2.0
-FX_MIN_EFFECT = 1000.0
-
-
-@dataclass(frozen=True)
-class FxEffect:
-    currency: str
-    rate_now: float
-    rate_prev: float
-    change_pct: float
-    spent_foreign: float
-    effect_rub: float
-
-
-def _exact_rate(txs: list[Tx], currency: str, start: date, end: date) -> float | None:
-    """Средний курс по точным пересчётам расходов в валюте за период; None, если операций мало."""
-    ops = [t for t in _between(txs, start, end)
-           if t.kind == "Expense" and t.currency == currency and t.exact_rate and t.original > 0]
-    if len(ops) < FX_MIN_OPERATIONS:
-        return None
-    return sum(t.amount for t in ops) / sum(t.original for t in ops)
-
-
-def _main_foreign_currency(txs: list[Tx], start: date, end: date) -> str | None:
-    """Иностранная валюта с наибольшими расходами за период (операция «иностранная», если её пересчитывали)."""
-    spent: dict[str, float] = defaultdict(float)
-    for t in _between(txs, start, end):
-        if t.kind == "Expense" and t.currency and t.original > 0 and abs(t.original - t.amount) > 0.5:
-            spent[t.currency] += t.amount
-    return max(spent, key=spent.__getitem__) if spent else None
-
-
-def fx_effect(txs: list[Tx], cfg: Config, today: date) -> FxEffect | None:
-    """Как изменение курса главной иностранной валюты недели повлияло на траты в ней (по точным курсам, 4 недели к
-    предыдущим 4). Валюта определяется по операциям прошлой недели, настроек не требуется.
-    None — иностранных трат на неделе нет, данных мало или эффект слишком мал, чтобы о нём говорить."""
-    week_end = today - timedelta(days=today.weekday() + 1)
-    week_start = week_end - timedelta(days=6)
-    currency = _main_foreign_currency(txs, week_start, week_end)
-    if currency is None:
-        return None
-    now_start = week_end - timedelta(days=FX_WINDOW_DAYS - 1)
-    prev_end = now_start - timedelta(days=1)
-    prev_start = prev_end - timedelta(days=FX_WINDOW_DAYS - 1)
-
-    rate_now = _exact_rate(txs, currency, now_start, week_end)
-    rate_prev = _exact_rate(txs, currency, prev_start, prev_end)
-    if rate_now is None or rate_prev is None:
-        return None
-
-    spent_foreign = sum(t.original for t in _between(txs, week_start, week_end)
-                        if t.kind == "Expense" and t.currency == currency)
-    change_pct = (rate_now / rate_prev - 1) * 100
-    effect = spent_foreign * (rate_now - rate_prev)
-    if abs(change_pct) < FX_MIN_CHANGE_PCT or abs(effect) < FX_MIN_EFFECT:
-        return None
-    return FxEffect(currency, rate_now, rate_prev, change_pct, spent_foreign, effect)
-
-
 def _last_full_months(today: date, count: int) -> list[str]:
     months, cursor = [], _prev_month_end(today)
     for _ in range(count):
         months.append(month_key(cursor))
         cursor = _prev_month_end(cursor)
     return list(reversed(months))
+
+
+# --- месяц целиком (месячный отчёт) -------------------------------------------------
+
+MONTH_HISTORY = 6
+
+
+def month_bounds(month: str) -> tuple[date, date]:
+    """Первый и последний день месяца `YYYY-MM`."""
+    start = date.fromisoformat(f"{month}-01")
+    return start, date.fromisoformat(f"{_add_months(month, 1)}-01") - timedelta(days=1)
+
+
+def month_operations(txs: list[Tx], month: str) -> list[WeekOp]:
+    """Все операции месяца (расходы и доходы) с заметками."""
+    return _operations(txs, *month_bounds(month))
+
+
+def month_totals(txs: list[Tx], cfg: Config, month: str) -> dict:
+    """Итоги месяца: «отложено» = все доходы − все расходы, ориентир = зарплата × доля правила."""
+    start, end = month_bounds(month)
+    period = _between(txs, start, end)
+    salary = _sum(period, "Income", lambda t: t.category == cfg.salary_category)
+    income = _sum(period, "Income")
+    expenses = _sum(period, "Expense")
+    saved = income - expenses
+    target = salary * cfg.save_rate
+    return {
+        "month": month,
+        "income": income,
+        "salary": salary,
+        "expenses": expenses,
+        "saved": saved,
+        "save_rate": saved / salary if salary else None,  # доля зарплаты, которая осталась
+        "target": target,  # ориентир: доля правила от зарплаты месяца
+        "before_rule": end < cfg.start_date,
+    }
+
+
+def history_months(month: str, months: int = MONTH_HISTORY) -> list[str]:
+    """`months` месяцев до `month` включительно, от старого к новому."""
+    return [_add_months(month, -i) for i in reversed(range(months))]
+
+
+def monthly_history(txs: list[Tx], cfg: Config, month: str, months: int = MONTH_HISTORY) -> list[dict]:
+    """Итоги каждого из `months` месяцев до `month` включительно; `before_rule` — месяц до старта правила."""
+    return [month_totals(txs, cfg, m) for m in history_months(month, months)]
+
+
+def month_category_history(txs: list[Tx], month: str, months: int = MONTH_HISTORY) -> dict:
+    """Число и сумма расходов по категориям за `months` месяцев до `month` включительно (от старого к новому).
+    Категории — все, у которых есть расходы в разбираемом месяце или в истории, по убыванию суммы месяца."""
+    keys = history_months(month, months)
+    counts: dict[str, list[int]] = defaultdict(lambda: [0] * months)
+    sums: dict[str, list[float]] = defaultdict(lambda: [0.0] * months)
+    first, _ = month_bounds(keys[0])
+    _, last = month_bounds(month)
+    for t in _between(txs, first, last):
+        if t.kind != "Expense":
+            continue
+        index = keys.index(month_key(t.day))
+        counts[t.category][index] += 1
+        sums[t.category][index] += t.amount
+    order = sorted(sums, key=lambda c: (sums[c][-1], sum(sums[c])), reverse=True)
+    return {"months": keys, "categories": {c: {"count": counts[c], "spent": sums[c]} for c in order}}
 
 
 # --- срок до финансовой независимости (используется разбором портфеля) --------------

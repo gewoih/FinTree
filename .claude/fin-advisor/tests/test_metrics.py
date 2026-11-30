@@ -7,11 +7,10 @@ from unittest import mock
 from finmetrics.config import Config, FiParams, load_config
 from finmetrics.metrics import (
     Tx,
-    carried_gap,
     expected_monthly_salary,
     month_outlook,
     parse_transactions,
-    savings_counter,
+    month_totals,
     week_summary,
 )
 
@@ -90,7 +89,7 @@ class SalaryTests(unittest.TestCase):
         self.assertEqual(expected_monthly_salary(cfg, "2027-03"), 360000.0)
 
 
-class CounterTests(unittest.TestCase):
+class MonthTotalsTests(unittest.TestCase):
     def base_txs(self):
         return [
             income(date(2026, 11, 12), 200000),
@@ -98,23 +97,17 @@ class CounterTests(unittest.TestCase):
             expense(date(2026, 10, 25), 50000),
         ]
 
-    def test_savings_counter_gap(self):
-        c = savings_counter(self.base_txs(), make_cfg(), until=date(2026, 11, 30))
-        self.assertEqual(c.target, 100000)
-        self.assertEqual(c.saved, 80000)
-        self.assertEqual(c.gap, 20000)
+    def test_month_totals(self):
+        t = month_totals(self.base_txs(), make_cfg(), "2026-11")
+        self.assertEqual(t["target"], 100000)
+        self.assertEqual(t["saved"], 80000)
+        self.assertEqual(t["expenses"], 120000)  # октябрьский расход не входит
 
-    def test_other_income_reduces_gap_not_target(self):
+    def test_other_income_raises_saved_not_target(self):
         txs = self.base_txs() + [income(date(2026, 11, 15), 30000, "Продажа собственности")]
-        c = savings_counter(txs, make_cfg(), until=date(2026, 11, 30))
-        self.assertEqual(c.target, 100000)
-        self.assertEqual(c.gap, -10000)
-
-    def test_carried_gap_zero_when_start_in_current_month(self):
-        self.assertEqual(carried_gap(self.base_txs(), make_cfg(), today=date(2026, 11, 20)), 0.0)
-
-    def test_carried_gap_from_previous_month(self):
-        self.assertEqual(carried_gap(self.base_txs(), make_cfg(), today=date(2026, 12, 5)), 20000)
+        t = month_totals(txs, make_cfg(), "2026-11")
+        self.assertEqual(t["target"], 100000)
+        self.assertEqual(t["saved"], 110000)
 
 
 class OutlookTests(unittest.TestCase):
