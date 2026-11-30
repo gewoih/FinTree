@@ -11,7 +11,7 @@ public static class CategoryDeltaService
         IReadOnlyDictionary<Guid, decimal> baseline,
         Dictionary<Guid, CategoryMeta> categories)
     {
-        // baseline — среднемесячный расход по категории за окно 6 месяцев, посчитан в DashboardService.
+        // baseline — среднемесячный расход по категории за окно 12 месяцев, посчитан в DashboardService.
         return GetCategoryDeltas(
             currentTotals.ToDictionary(kv => kv.Key, kv => kv.Value.Total),
             baseline.ToDictionary(kv => kv.Key, kv => kv.Value),

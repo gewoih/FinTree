@@ -2,6 +2,7 @@ using FinTree.Application.Analytics.Dto;
 using FinTree.Application.Analytics.Services.Metrics;
 using FinTree.Application.Analytics.Shared;
 using FinTree.Application.Currencies;
+using FinTree.Application.Goals.Services;
 using FinTree.Application.Transactions;
 using FinTree.Application.Users;
 using FinTree.Domain.Transactions;
@@ -23,11 +24,15 @@ public sealed class DashboardService(
         var monthStartUtc = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
         var monthEndUtc = monthStartUtc.AddMonths(1);
         var previousMonthStartUtc = monthStartUtc.AddMonths(-1);
-        var categoryBaselineStartUtc = monthStartUtc.AddMonths(-6);
+        var categoryBaselineStartUtc = monthStartUtc.AddMonths(-CategoryBaselineMonths);
 
-        // SpendingBreakdown нужен самый широкий диапазон — 12 месяцев.
-        // Остальные окна (MonthlyAggregator — 90 дней, Forecast — 180 дней) полностью входят в него.
-        var prefetchWindowStartUtc = monthStartUtc.AddMonths(-11);
+        // Предзагрузка покрывает самое широкое из окон: база категорий (12 полных месяцев
+        // до выбранного) и пул прогноза (365 дней до последнего наблюдаемого дня).
+        // SpendingBreakdown (текущий + 11 месяцев) и MonthlyAggregator входят в него.
+        var forecastWindowStartUtc = monthStartUtc.AddDays(-GoalSimulationDefaults.ForecastHistoryWindowDays);
+        var prefetchWindowStartUtc = categoryBaselineStartUtc < forecastWindowStartUtc
+            ? categoryBaselineStartUtc
+            : forecastWindowStartUtc;
 
         var nowUtc = DateTime.UtcNow;
 
@@ -238,6 +243,7 @@ public sealed class DashboardService(
     // имеет смысл. Меньше 3 — медиана легко искажается одним выбросом
     // (годовая страховка, нетипичный месяц), и метрика вводит в заблуждение.
     private const int EssentialBaselineMinMonths = 3;
+    private const int CategoryBaselineMonths = 12;
 
     // Неснижаемая база: медиана сумм обязательных расходов по «качественным»
     // месяцам окна. Месяц считается качественным, если:
@@ -256,7 +262,7 @@ public sealed class DashboardService(
             return null;
 
         // Самая ранняя транзакция в наборе — приближение к началу истории.
-        // Prefetch покрывает 11 месяцев назад от выбранного, шире нашего
+        // Prefetch покрывает 12 месяцев назад от выбранного, шире нашего
         // 6-месячного окна; если у пользователя истории больше — earliestUtc
         // будет заведомо раньше windowStartUtc и все месяцы окна — полные.
         var earliestUtc = convertedTransactions.Min(t => t.OccurredAtUtc);
@@ -296,9 +302,10 @@ public sealed class DashboardService(
     }
 
     // База для виджета «Изменения по категориям»: ожидаемый расход категории
-    // за уже прошедшие дни выбранного месяца, исходя из среднего за 6-месячное окно.
+    // за уже прошедшие дни выбранного месяца, исходя из среднего за 12-месячное окно.
     // Окно — общее для всех категорий: от первой расходной транзакции пользователя
-    // (но не раньше 6 месяцев назад) до начала выбранного месяца.
+    // (но не раньше 12 месяцев назад) до начала выбранного месяца.
+    // Год сглаживает сезонность и редкие крупные траты (отпуск, техника).
     private static IReadOnlyDictionary<Guid, decimal> BuildCategoryBaseline(
         IReadOnlyList<ConvertedTransactionSnapshot> convertedTransactions,
         DateTime windowStartUtc,
@@ -313,7 +320,7 @@ public sealed class DashboardService(
             return new Dictionary<Guid, decimal>();
 
         // Обрезаем окно по первой расходной транзакции: у нового пользователя
-        // нельзя делить на все 6 месяцев — столько истории ещё нет.
+        // нельзя делить на все 12 месяцев — столько истории ещё нет.
         var firstExpenseUtc = expenses.Min(t => t.OccurredAtUtc);
         var effectiveStartUtc = firstExpenseUtc > windowStartUtc ? firstExpenseUtc.Date : windowStartUtc;
         var windowDays = (decimal)(windowEndUtc - effectiveStartUtc).TotalDays;

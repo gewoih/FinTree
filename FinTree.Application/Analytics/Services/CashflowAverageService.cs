@@ -8,10 +8,18 @@ namespace FinTree.Application.Analytics.Services;
 public sealed class CashflowAverageService(TransactionsService transactionsService, CurrencyConverter currencyConverter)
 {
     public Task<decimal> GetAverageDailyExpenseAsync(string baseCurrencyCode, DateTime atUtc, CancellationToken ct)
-        => GetAverageDailyAmountAsync(baseCurrencyCode, atUtc, TransactionType.Expense, ct);
+        => GetAverageDailyExpenseAsync(baseCurrencyCode, atUtc, GoalSimulationDefaults.HistoryWindowDays, ct);
+
+    public Task<decimal> GetAverageDailyExpenseAsync(
+        string baseCurrencyCode,
+        DateTime atUtc,
+        int windowDays,
+        CancellationToken ct)
+        => GetAverageDailyAmountAsync(baseCurrencyCode, atUtc, TransactionType.Expense, windowDays, ct);
 
     public Task<decimal> GetAverageDailyIncomeAsync(string baseCurrencyCode, DateTime atUtc, CancellationToken ct)
-        => GetAverageDailyAmountAsync(baseCurrencyCode, atUtc, TransactionType.Income, ct);
+        => GetAverageDailyAmountAsync(
+            baseCurrencyCode, atUtc, TransactionType.Income, GoalSimulationDefaults.HistoryWindowDays, ct);
 
     public async Task<decimal> GetAverageMonthlyExpenseAsync(string baseCurrencyCode, DateTime atUtc,
         CancellationToken ct)
@@ -194,6 +202,7 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
         string baseCurrencyCode,
         DateTime atUtc,
         TransactionType type,
+        int windowDays,
         CancellationToken ct)
     {
         var earliestTrackedAtUtc = await transactionsService.GetEarliestOccurredAtBeforeAsync(
@@ -206,7 +215,7 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
         if (!earliestTrackedAtUtc.HasValue)
             return 0m;
 
-        var fromUtc = atUtc.AddDays(-GoalSimulationDefaults.HistoryWindowDays);
+        var fromUtc = atUtc.AddDays(-windowDays);
         var transactions = await transactionsService.GetTransactionSnapshotsAsync(
             fromUtc: fromUtc,
             toUtc: atUtc,

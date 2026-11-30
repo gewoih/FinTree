@@ -22,7 +22,7 @@ public class ForecastService(CashflowAverageService cashflowAverageService)
         var isCurrentMonth = monthStartUtc.Year == nowUtc.Year && monthStartUtc.Month == nowUtc.Month;
         var lastDate = isCurrentMonth ? nowUtc.Date : monthEndUtc.AddDays(-1).Date;
 
-        var forecastStart = lastDate.AddDays(-GoalSimulationDefaults.HistoryWindowDays);
+        var forecastStart = lastDate.AddDays(-GoalSimulationDefaults.ForecastHistoryWindowDays);
 
         var forecastDailyTotals = new Dictionary<DateOnly, decimal>();
         foreach (var txn in dataset.Transactions)
@@ -50,7 +50,7 @@ public class ForecastService(CashflowAverageService cashflowAverageService)
 
         // Build pool — exclude today (partial day) when viewing current month
         var poolEnd = isCurrentMonth ? lastDate.AddDays(-1) : lastDate;
-        var poolDays = Math.Clamp((int)(poolEnd - forecastStart).TotalDays + 1, 0, GoalSimulationDefaults.HistoryWindowDays);
+        var poolDays = Math.Clamp((int)(poolEnd - forecastStart).TotalDays + 1, 0, GoalSimulationDefaults.ForecastHistoryWindowDays);
 
         var pool = new decimal[poolDays];
         for (var i = 0; i < poolDays; i++)
@@ -156,7 +156,8 @@ public class ForecastService(CashflowAverageService cashflowAverageService)
             : cumulative;
 
         var baselineDailyRate =
-            await cashflowAverageService.GetAverageDailyExpenseAsync(baseCurrencyCode, nowUtc, ct);
+            await cashflowAverageService.GetAverageDailyExpenseAsync(
+                baseCurrencyCode, nowUtc, GoalSimulationDefaults.ForecastHistoryWindowDays, ct);
 
         var baselineLimit = baselineDailyRate > 0m
             ? baselineDailyRate * GoalSimulationDefaults.AverageDaysInMonth

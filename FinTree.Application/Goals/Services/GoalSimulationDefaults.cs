@@ -3,11 +3,14 @@ namespace FinTree.Application.Goals.Services;
 public static class GoalSimulationDefaults
 {
     public const int HistoryWindowDays = 180;
+    // Прогноз расходов месяца смотрит на год истории, чтобы учесть сезонность и редкие крупные траты.
+    public const int ForecastHistoryWindowDays = 365;
     public const int BootstrapBlockDays = 7;
 
-    // Forecast is short-term, so recency can be more aggressive.
-    // λ=0.02 corresponds to approximately 35 days half-life.
-    public const double ForecastRecencyLambda = 0.02d;
+    // Forecast window is a year; recency keeps recent months more important.
+    // λ=0.0077 ≈ ln2/90, i.e. a day's weight halves every ~90 days
+    // (last 3 months ≈ 54% of the weight, the older half of the year ≈ 19%).
+    public const double ForecastRecencyLambda = 0.0077d;
     // Goal simulation is long-term, so use slower recency decay.
     // λ=0.008 corresponds to approximately 87 days half-life.
     public const double GoalRecencyLambda = 0.008d;

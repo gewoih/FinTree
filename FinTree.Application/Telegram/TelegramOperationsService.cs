@@ -35,19 +35,19 @@ public sealed partial class TelegramOperationsService(
         "\n" +
         "1) Расход (по умолчанию):\n" +
         "`2400 продукты`\n" +
-        "`2400 @нал продукты кофе 09.01.2026`\n" +
+        "`2400 @нал продукты кофе 09.01`\n" +
         "\n" +
         "2) Доход (префикс +):\n" +
         "`+120000 зарплата`\n" +
-        "`+50000 @сбер фриланс проект 09.01.2026`\n" +
+        "`+50000 @сбер фриланс проект 09.01.2025`\n" +
         "\n" +
         "3) Перевод (префикс >):\n" +
         "`> @сбер @нал 5000`\n" +
-        "`> @сбер @binance 50000/520 ~100 обмен 09.01.2026`\n" +
+        "`> @сбер @binance 50000/520 ~100 обмен 09.01`\n" +
         "\n" +
         "Правила:\n" +
         "• Одна строка = одна операция\n" +
-        "• Дата всегда последним аргументом (dd.MM.yyyy)\n" +
+        "• Дата всегда последним аргументом: `09.01` (последнее 9 января) или `09.01.2025`\n" +
         "• Если счет не указан, используется основной\n" +
         "• Счета с `@` резолвятся по частичному совпадению имени\n" +
         "• Для просмотра счетов и подсказок: `/accounts`";
@@ -135,13 +135,13 @@ public sealed partial class TelegramOperationsService(
         => new(FormatGuideMessage, TelegramTextFormat.Markdown);
 
     public TelegramResponse GetExpenseFormatResponse()
-        => new("Расход (по умолчанию): `2400 продукты` или `2400 @нал продукты кофе 09.01.2026`", TelegramTextFormat.Markdown);
+        => new("Расход (по умолчанию): `2400 продукты` или `2400 @нал продукты кофе 09.01`", TelegramTextFormat.Markdown);
 
     public TelegramResponse GetIncomeFormatResponse()
-        => new("Доход: `+120000 зарплата` или `+50000 @сбер фриланс проект 09.01.2026`", TelegramTextFormat.Markdown);
+        => new("Доход: `+120000 зарплата` или `+50000 @сбер фриланс проект 09.01`", TelegramTextFormat.Markdown);
 
     public TelegramResponse GetTransferFormatResponse()
-        => new("Перевод: `> @сбер @нал 5000` или `> @сбер @binance 50000/520 ~100 обмен 09.01.2026`", TelegramTextFormat.Markdown);
+        => new("Перевод: `> @сбер @нал 5000` или `> @сбер @binance 50000/520 ~100 обмен 09.01`", TelegramTextFormat.Markdown);
 
     public TelegramResponse GetUnknownCommandResponse()
         => new("Неизвестная команда. Используйте `/format`.", TelegramTextFormat.Markdown);
@@ -400,14 +400,26 @@ public sealed partial class TelegramOperationsService(
         if (tokens.Count == 0)
             return false;
 
-        var occurredAt = DateTime.UtcNow;
-        if (tokens.Count > 1 && TryParseOccurredAt(tokens[^1], out var parsedDate))
+        var nowUtc = DateTime.UtcNow;
+        if (tokens.Count > 1 && TryParseOccurredAt(tokens[^1], nowUtc, out var parsedDate, out var isShortDate))
         {
-            occurredAt = parsedDate;
-            tokens.RemoveAt(tokens.Count - 1);
-            if (tokens.Count == 0)
+            if (TryParseTokens(tokens.GetRange(0, tokens.Count - 1), lineNumber, parsedDate, out operation))
+                return true;
+
+            // Дата без года (`12.5`) совпадает по виду с дробной суммой, например в переводе
+            // `> @сбер @нал 12.5`. Если без неё строка не разбирается — это не дата.
+            if (!isShortDate)
                 return false;
         }
+
+        return TryParseTokens(tokens, lineNumber, nowUtc, out operation);
+    }
+
+    private static bool TryParseTokens(List<string> tokens, int lineNumber, DateTime occurredAt, out ParsedOperation operation)
+    {
+        operation = default!;
+        if (tokens.Count == 0)
+            return false;
 
         var first = tokens[0];
 
@@ -913,17 +925,50 @@ private async Task<List<OperationResult>> ExecuteOperationsAsync(
         return decimal.TryParse(normalized, NumberStyles.Number, CultureInfo.InvariantCulture, out amount);
     }
 
-    private static bool TryParseOccurredAt(string raw, out DateTime occurredAt)
+    private static readonly string[] FullDateFormats = ["dd.MM.yyyy", "d.M.yyyy", "d.MM.yyyy", "dd.M.yyyy"];
+
+    /// <summary>
+    /// Дата операции: полная (`23.11.2026`) или без года (`23.11`). Без года берётся текущий год,
+    /// а если такая дата ещё не наступила — прошлый: `30.12`, отправленное 2 января, — это прошлый декабрь.
+    /// Запас в один день покрывает разницу между UTC и часовым поясом пользователя около полуночи.
+    /// </summary>
+    private static bool TryParseOccurredAt(string raw, DateTime nowUtc, out DateTime occurredAt, out bool isShortDate)
     {
-        var formats = new[] { "dd.MM.yyyy", "d.M.yyyy", "d.MM.yyyy", "dd.M.yyyy" };
-        if (!DateTime.TryParseExact(raw, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        occurredAt = default;
+        isShortDate = false;
+
+        if (DateTime.TryParseExact(raw, FullDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
         {
-            occurredAt = default;
-            return false;
+            occurredAt = DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
+            return true;
         }
 
-        occurredAt = DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
-        return true;
+        var match = ShortDateRegexCompiled().Match(raw);
+        if (!match.Success)
+            return false;
+
+        var day = int.Parse(match.Groups["day"].Value, CultureInfo.InvariantCulture);
+        var month = int.Parse(match.Groups["month"].Value, CultureInfo.InvariantCulture);
+        if (month is < 1 or > 12 || day < 1)
+            return false;
+
+        // Ищем ближайший год, в котором такая дата есть (29.02 — только в високосном) и уже наступила.
+        var latestAllowed = nowUtc.Date.AddDays(1);
+        for (var year = nowUtc.Year; year >= nowUtc.Year - 4; year--)
+        {
+            if (day > DateTime.DaysInMonth(year, month))
+                continue;
+
+            var candidate = new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Utc);
+            if (candidate > latestAllowed)
+                continue;
+
+            occurredAt = candidate;
+            isShortDate = true;
+            return true;
+        }
+
+        return false;
     }
 
     private static string FormatAmount(string currencyCode, decimal amount)
@@ -937,4 +982,7 @@ private async Task<List<OperationResult>> ExecuteOperationsAsync(
 
 [GeneratedRegex("^(?<value>[0-9]+(?:[.,][0-9]+)?)", RegexOptions.Compiled)]
     private static partial Regex AmountRegexCompiled();
+
+    [GeneratedRegex(@"^(?<day>[0-9]{1,2})\.(?<month>[0-9]{1,2})$", RegexOptions.Compiled)]
+    private static partial Regex ShortDateRegexCompiled();
 }
