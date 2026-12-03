@@ -49,6 +49,14 @@ public class TransactionController(TransactionsService transactionsService) : Co
         return NoContent();
     }
 
+    /// <summary>Возврат денег за покупку: уменьшает расходы категории в месяце возврата.</summary>
+    [HttpPost("{id:guid}/refund")]
+    public async Task<IActionResult> Refund(Guid id, [FromBody] RefundTransaction command, CancellationToken ct)
+    {
+        var result = await transactionsService.RefundAsync(id, command, ct);
+        return StatusCode(201, result);
+    }
+
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {

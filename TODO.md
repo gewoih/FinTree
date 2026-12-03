@@ -65,10 +65,6 @@
   **Fix:** Тесты на бюджет месяца, на границы месяца и `before_rule`, на валидацию групп и экранирование текстов страницы.
   **Files:** `.claude/fin-advisor/tests/test_metrics.py`, `.claude/fin-advisor/tests/test_report.py`, новый `.claude/fin-advisor/tests/test_monthpage.py`
 
-- [ ] `FT-TODO-084` Возвраты (`TransactionType.Refund`) оформляются только ответом в Telegram. В приложении возврат виден и удаляется, но оформить его нельзя: нет эндпоинта и кнопки «Оформить возврат» у расхода. Расходы, удалённые раньше вместо возврата, не восстанавливаются: прошлые месяцы с такими удалениями занижены.
-  **Fix:** `POST /api/transaction/{id}/refund` поверх `TransactionsService.RefundAsync` и кнопка в форме расхода.
-  **Files:** `FinTree.Api/Controllers/TransactionController.cs`, `FinTree.Application/Transactions/TransactionsService.cs`, `react-app/src/features/transactions/TransactionFormModal.tsx`
-
 - [ ] `FT-TODO-085` Возвраты без тестов: правила `Account.AddRefund` и `TransactionsService.RefundAsync` (остаток, дата, частичный возврат), запрет удаления и правки покупки с возвратами, разбор `возврат 1500 05.12` / `#2` в Telegram, чистые расходы в `MonthlyAggregator`, `CashflowAverageService`, `EvolutionService` и в `.claude/fin-advisor` (`net_expense`, группы `monthpage`).
   **Fix:** Юнит-тесты на домен и разбор команд; тест дашборда с возвратом в другом месяце.
   **Files:** `FinTree.Domain/Accounts/Account.cs`, `FinTree.Application/Telegram/TelegramOperationsService.Replies.cs`, `.claude/fin-advisor/tests/test_metrics.py`

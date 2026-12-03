@@ -1,4 +1,5 @@
-import { Loader2, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Loader2, RotateCcw, Trash2 } from 'lucide-react';
 import { Controller } from 'react-hook-form';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { FormField } from '@/components/common/FormField';
@@ -24,6 +25,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import type { AccountDto, TransactionCategoryDto, TransactionDto } from '@/types';
 import { DatePopoverField } from './DatePopoverField';
+import { RefundDialog } from './RefundDialog';
 import type { TransactionModalMode } from './transactionModels';
 import { getTodayDateValue } from './transactionUtils';
 import { useTransactionForm } from './useTransactionForm';
@@ -73,6 +75,11 @@ export function TransactionFormModal({
 
   // Возврат оформляется ответом в Telegram и не редактируется: форма расхода превратила бы его в покупку.
   const isRefund = mode.type === 'edit-transaction' && mode.transaction.type === 'Refund';
+  const refundableExpense =
+    !readonly && mode.type === 'edit-transaction' && mode.transaction.type === 'Expense'
+      ? mode.transaction
+      : null;
+  const [isRefundDialogOpen, setIsRefundDialogOpen] = useState(false);
 
   return (
     <>
@@ -249,6 +256,17 @@ export function TransactionFormModal({
                   Удалить
                 </Button>
               ) : null}
+              {refundableExpense ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={form.formState.isSubmitting || isDeletePending}
+                  onClick={() => setIsRefundDialogOpen(true)}
+                >
+                  <RotateCcw className="size-4" />
+                  Оформить возврат
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="outline"
@@ -272,6 +290,21 @@ export function TransactionFormModal({
           </form>
         </DialogContent>
       </Dialog>
+
+      {refundableExpense ? (
+        <RefundDialog
+          open={isRefundDialogOpen}
+          transaction={refundableExpense}
+          currencyCode={
+            accounts.find((account) => account.id === refundableExpense.accountId)?.currencyCode ?? 'RUB'
+          }
+          onClose={() => setIsRefundDialogOpen(false)}
+          onRefunded={() => {
+            setIsRefundDialogOpen(false);
+            onClose();
+          }}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={isDeleteDialogOpen}

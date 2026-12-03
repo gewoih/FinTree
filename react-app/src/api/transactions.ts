@@ -2,6 +2,8 @@ import { apiClient } from './index';
 import type {
   NewTransactionPayload,
   PagedResult,
+  RefundTransactionPayload,
+  RefundTransactionResult,
   TransactionDto,
   TransactionsQuery,
   UpdateTransactionPayload,
@@ -100,6 +102,14 @@ export async function updateTransaction(
   };
 
   await apiClient.patch('/Transaction', body);
+}
+
+export async function refundTransaction(
+  id: string,
+  payload: RefundTransactionPayload
+): Promise<RefundTransactionResult> {
+  const res = await apiClient.post<RefundTransactionResult>(`/Transaction/${id}/refund`, payload);
+  return res.data;
 }
 
 export async function deleteTransaction(id: string): Promise<void> {

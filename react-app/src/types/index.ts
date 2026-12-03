@@ -174,6 +174,23 @@ export interface NewTransactionPayload {
   isMandatory: boolean;
 }
 
+export interface RefundTransactionPayload {
+  /** Пусто — весь невозвращённый остаток покупки. */
+  amount: number | null;
+  occurredAt: string;
+}
+
+export interface RefundTransactionResult {
+  refundId: string;
+  originalTransactionId: string;
+  amount: number;
+  currencyCode: string;
+  /** Сколько от покупки ещё не вернули. */
+  remainingAmount: number;
+  purchaseOccurredAtUtc: string;
+  refundOccurredAtUtc: string;
+}
+
 export interface UpdateTransactionPayload {
   id: string;
   accountId: string;

@@ -407,6 +407,9 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
         await context.SaveChangesAsync(ct);
     }
 
+    public Task<RefundResult> RefundAsync(Guid originalTransactionId, RefundTransaction command, CancellationToken ct)
+        => RefundAsync(currentUser.Id, originalTransactionId, command.Amount, command.OccurredAt ?? DateTime.UtcNow, ct);
+
     /// <summary>
     /// Возврат денег за покупку. Сумма по умолчанию - весь невозвращённый остаток.
     /// Возврат попадает в расходы месяца, когда пришли деньги; прошлые месяцы не меняются.
