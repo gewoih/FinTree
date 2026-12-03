@@ -50,6 +50,41 @@ public sealed class Account : Entity
         return transaction;
     }
 
+    /// <summary>
+    /// Возврат денег за покупку с этого счёта. Категория и признак обязательности берутся
+    /// из исходного расхода, чтобы возврат уменьшал расходы той же категории.
+    /// </summary>
+    /// <param name="alreadyRefundedAmount">Сумма прежних возвратов по этой покупке.</param>
+    public Transaction AddRefund(Transaction original, decimal amount, DateTime occurredAt,
+        decimal alreadyRefundedAmount)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+
+        if (IsArchived)
+            throw new InvalidOperationException("Нельзя добавлять операции в архивный счет.");
+        if (original.AccountId != Id)
+            throw new InvalidOperationException("Возврат оформляется на тот же счёт, что и покупка.");
+        if (Type != AccountType.Bank)
+            throw new InvalidOperationException("Возврат доступен только для расходов по обычным счетам.");
+        if (original.Type != TransactionType.Expense || original.IsTransfer || original.IsDeleted)
+            throw new InvalidOperationException("Вернуть можно только существующий расход.");
+        if (occurredAt.Date < original.OccurredAt.Date)
+            throw new InvalidOperationException("Дата возврата не может быть раньше даты покупки.");
+
+        var remaining = original.Money.Amount - alreadyRefundedAmount;
+        if (remaining <= 0m)
+            throw new InvalidOperationException("Покупка уже возвращена полностью.");
+        if (amount > remaining)
+            throw new InvalidOperationException(
+                $"Сумма возврата больше невозвращённого остатка покупки ({remaining:0.##} {CurrencyCode}).");
+
+        var refund = new Transaction(TransactionType.Refund, Id, original.CategoryId, new Money(CurrencyCode, amount),
+            occurredAt, original.Description, original.IsMandatory, refundOfTransactionId: original.Id);
+        _transactions.Add(refund);
+
+        return refund;
+    }
+
     public void Rename(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);

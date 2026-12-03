@@ -17,4 +17,5 @@ public sealed record TransactionDto(
     decimal OriginalAmount,
     string OriginalCurrencyCode,
     bool IsApproximateConversion,
-    decimal ConversionRate);
+    decimal ConversionRate,
+    Guid? RefundOfTransactionId);

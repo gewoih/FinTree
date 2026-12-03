@@ -31,6 +31,10 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
 
         EnsureAccountIsActive(account);
 
+        if (command.Type == TransactionType.Refund)
+            throw new DomainValidationException(
+                "Возврат оформляется от исходной покупки, а не как новая операция.", "refund_requires_original");
+
         if (command.CategoryId.HasValue)
             await ValidateCategoryForTransactionTypeAsync(userId, command.CategoryId.Value, command.Type, ct);
 
@@ -114,7 +118,8 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
                 t.IsMandatory,
                 t.Type,
                 t.IsTransfer,
-                t.TransferId
+                t.TransferId,
+                t.RefundOfTransactionId
             })
             .ToListAsync(ct);
 
@@ -133,6 +138,7 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
                 transaction.Type,
                 transaction.IsTransfer,
                 transaction.TransferId,
+                transaction.RefundOfTransactionId,
                 OccurredAtUtc = occurredAtUtc
             };
         }).ToList();
@@ -167,7 +173,8 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
                 transaction.Money.Amount,
                 transaction.Money.CurrencyCode,
                 isApproximate,
-                rate));
+                rate,
+                transaction.RefundOfTransactionId));
         }
 
         return new PagedResult<TransactionDto>(userTransactions, page, size, total);
@@ -219,7 +226,7 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
         DateTime? toUtc = null,
         bool excludeTransfers = false,
         bool excludeInvestmentAccounts = false,
-        TransactionType? type = null,
+        IReadOnlyCollection<TransactionType>? types = null,
         IReadOnlyCollection<Guid>? accountIds = null,
         bool excludeArchivedAccounts = false,
         CancellationToken ct = default)
@@ -246,8 +253,8 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
         if (excludeInvestmentAccounts)
             query = query.Where(t => t.Account.Type == AccountType.Bank);
 
-        if (type.HasValue)
-            query = query.Where(t => t.Type == type.Value);
+        if (types is not null)
+            query = query.Where(t => types.Contains(t.Type));
 
         if (fromUtc.HasValue)
             query = query.Where(t => t.OccurredAt >= fromUtc.Value);
@@ -292,11 +299,17 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
 
         if (transaction.TransferId is not null)
             throw new ConflictException("Переводы нельзя редактировать как обычные транзакции.");
+        EnsureIsNotRefund(transaction);
 
         if (command.CategoryId.HasValue)
             await ValidateCategoryForTransactionTypeAsync(currentUser.Id, command.CategoryId.Value, transaction.Type, ct);
 
         transaction.AssignCategory(command.CategoryId);
+
+        // Возврат уменьшает расходы категории покупки: категории покупки и возвратов не должны расходиться.
+        foreach (var refund in await LoadRefundsAsync(transaction.Id, ct))
+            refund.AssignCategory(command.CategoryId);
+
         await context.SaveChangesAsync(ct);
     }
 
@@ -311,6 +324,7 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
             throw new ForbiddenException("Доступ запрещен");
         if (transaction.TransferId is not null)
             throw new ConflictException("Переводы нельзя редактировать как обычные транзакции.");
+        EnsureIsNotRefund(transaction);
 
         var newAccount = await context.Accounts.FirstOrDefaultAsync(a => a.Id == command.AccountId, ct) ??
                          throw new NotFoundException(nameof(Account), command.AccountId);
@@ -322,6 +336,24 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
         if (command.CategoryId.HasValue)
             await ValidateCategoryForTransactionTypeAsync(currentUser.Id, command.CategoryId.Value, transaction.Type, ct);
 
+        var refunds = await LoadRefundsAsync(transaction.Id, ct);
+        if (refunds.Count > 0)
+        {
+            if (transaction.AccountId != newAccount.Id)
+                throw new ConflictException(
+                    "У покупки есть возвраты: счёт поменять нельзя. Удалите возвраты и повторите.", "refund_exists");
+
+            var refundedAmount = refunds.Sum(r => r.Money.Amount);
+            if (command.Amount < refundedAmount)
+                throw new ConflictException(
+                    $"Сумма покупки не может быть меньше уже возвращённой ({refundedAmount:0.##} {newAccount.CurrencyCode}).",
+                    "refund_exceeds_amount");
+
+            var earliestRefundDate = refunds.Min(r => NormalizeUtc(r.OccurredAt)).Date;
+            if (NormalizeUtc(command.OccurredAt).Date > earliestRefundDate)
+                throw new ConflictException("Дата покупки не может быть позже даты возврата.", "refund_before_purchase");
+        }
+
         if (transaction.AccountId != newAccount.Id)
             transaction.MoveToAccount(newAccount);
 
@@ -329,10 +361,21 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
         transaction.Update(command.CategoryId, money, command.OccurredAt,
             command.Description, command.IsMandatory);
 
+        // Возврат зеркалит категорию и обязательность покупки: иначе чистые расходы по категории и
+        // доля необязательных трат посчитаются по разным правилам для покупки и возврата.
+        foreach (var refund in refunds)
+        {
+            refund.AssignCategory(command.CategoryId);
+            refund.SetMandatory(command.IsMandatory);
+        }
+
         await context.SaveChangesAsync(ct);
     }
 
-    public async Task DeleteAsync(Guid id, CancellationToken ct)
+    public Task DeleteAsync(Guid id, CancellationToken ct)
+        => DeleteAsync(currentUser.Id, id, ct);
+
+    internal async Task DeleteAsync(Guid userId, Guid id, CancellationToken ct)
     {
         var transaction = await context.Transactions
             .Include(t => t.Account)
@@ -340,8 +383,12 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
         if (transaction == null)
             throw new NotFoundException(nameof(Transaction), id);
 
-        if (transaction.Account.UserId != currentUser.Id)
+        if (transaction.Account.UserId != userId)
             throw new ForbiddenException("Доступ запрещен");
+
+        if (await context.Transactions.AnyAsync(t => t.RefundOfTransactionId == transaction.Id, ct))
+            throw new ConflictException(
+                "У покупки есть возвраты. Сначала удалите возвраты, потом покупку.", "refund_exists");
 
         if (transaction.TransferId is not null)
         {
@@ -358,6 +405,74 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
 
         transaction.Delete();
         await context.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Возврат денег за покупку. Сумма по умолчанию - весь невозвращённый остаток.
+    /// Возврат попадает в расходы месяца, когда пришли деньги; прошлые месяцы не меняются.
+    /// </summary>
+    internal async Task<RefundResult> RefundAsync(
+        Guid userId,
+        Guid originalTransactionId,
+        decimal? amount,
+        DateTime occurredAt,
+        CancellationToken ct)
+    {
+        var original = await context.Transactions
+                           .Include(t => t.Account)
+                           .FirstOrDefaultAsync(t => t.Id == originalTransactionId, ct) ??
+                       throw new NotFoundException(nameof(Transaction), originalTransactionId);
+
+        if (original.Account.UserId != userId)
+            throw new ForbiddenException();
+        if (original.Type != TransactionType.Expense || original.IsTransfer)
+            throw new DomainValidationException("Вернуть можно только расход.", "refund_not_expense");
+        if (original.Account.Type != AccountType.Bank)
+            throw new DomainValidationException(
+                "Возврат доступен только для расходов по обычным счетам.", "refund_not_bank_account");
+        EnsureAccountIsActive(original.Account);
+
+        var alreadyRefunded = (await LoadRefundsAsync(original.Id, ct)).Sum(r => r.Money.Amount);
+        var remaining = original.Money.Amount - alreadyRefunded;
+        if (remaining <= 0m)
+            throw new ConflictException("Покупка уже возвращена полностью.", "refund_exhausted");
+
+        var refundAmount = amount ?? remaining;
+        if (refundAmount <= 0m)
+            throw new DomainValidationException("Сумма возврата должна быть больше нуля.", "refund_amount_invalid");
+        if (refundAmount > remaining)
+            throw new DomainValidationException(
+                $"Сумма возврата больше невозвращённого остатка покупки ({remaining:0.##} {original.Account.CurrencyCode}).",
+                "refund_amount_exceeds_remaining");
+
+        var occurredAtUtc = NormalizeUtc(occurredAt);
+        if (occurredAtUtc.Date < NormalizeUtc(original.OccurredAt).Date)
+            throw new DomainValidationException(
+                "Дата возврата не может быть раньше даты покупки.", "refund_before_purchase");
+
+        var refund = original.Account.AddRefund(original, refundAmount, occurredAtUtc, alreadyRefunded);
+        await context.SaveChangesAsync(ct);
+
+        return new RefundResult(
+            refund.Id,
+            original.Id,
+            refundAmount,
+            original.Account.CurrencyCode,
+            remaining - refundAmount,
+            NormalizeUtc(original.OccurredAt),
+            occurredAtUtc);
+    }
+
+    private Task<List<Transaction>> LoadRefundsAsync(Guid originalTransactionId, CancellationToken ct)
+        => context.Transactions
+            .Where(t => t.RefundOfTransactionId == originalTransactionId)
+            .ToListAsync(ct);
+
+    private static void EnsureIsNotRefund(Transaction transaction)
+    {
+        if (transaction.Type == TransactionType.Refund)
+            throw new ConflictException(
+                "Возврат нельзя редактировать: удалите его и оформите заново.", "refund_not_editable");
     }
 
     private async Task<CategoryAccessMeta> EnsureCategoryAccessAsync(Guid userId, Guid categoryId, CancellationToken ct)
@@ -385,6 +500,7 @@ public sealed class TransactionsService(IAppDbContext context, ICurrentUser curr
 
     private static void EnsureCategoryTypeMatchesTransactionType(CategoryType categoryType, TransactionType transactionType)
     {
+        // Возврат живёт в категории расхода, который он уменьшает.
         var expectedCategoryType = transactionType == TransactionType.Income ? CategoryType.Income : CategoryType.Expense;
         if (categoryType == expectedCategoryType)
             return;

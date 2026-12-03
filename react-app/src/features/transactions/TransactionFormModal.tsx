@@ -71,21 +71,32 @@ export function TransactionFormModal({
     onClose,
   });
 
+  // Возврат оформляется ответом в Telegram и не редактируется: форма расхода превратила бы его в покупку.
+  const isRefund = mode.type === 'edit-transaction' && mode.transaction.type === 'Refund';
+
   return (
     <>
       <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
         <DialogContent className="max-w-[calc(100vw-1rem)] sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle>
-              {isEditMode ? 'Редактирование транзакции' : 'Добавить операцию'}
+              {isRefund
+                ? 'Возврат'
+                : isEditMode
+                  ? 'Редактирование транзакции'
+                  : 'Добавить операцию'}
             </DialogTitle>
             <DialogDescription>
-              Сохранение обновит историю операций.
+              {isRefund
+                ? 'Деньги за покупку вернулись. Возврат уменьшает расходы категории в месяце возврата. Изменить его нельзя — только удалить.'
+                : 'Сохранение обновит историю операций.'}
             </DialogDescription>
           </DialogHeader>
 
           <form className="flex min-h-0 flex-1 flex-col" onSubmit={submitTransaction} noValidate>
             <DialogBody className="space-y-4 pb-1">
+              <fieldset disabled={isRefund} className="contents">
+              {isRefund ? null : (
               <div className="grid grid-cols-2 gap-2">
               {(['Income', 'Expense'] as const).map((value) => (
                 <Button
@@ -103,6 +114,7 @@ export function TransactionFormModal({
                 </Button>
               ))}
             </div>
+              )}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
@@ -221,6 +233,7 @@ export function TransactionFormModal({
                 Обязательный платёж. Такие расходы отдельно учитываются в аналитике.
               </span>
             </label>
+              </fieldset>
             </DialogBody>
 
             <DialogFooter>
@@ -244,15 +257,17 @@ export function TransactionFormModal({
               >
                 Отмена
               </Button>
-              <Button
-                type="submit"
-                disabled={!amount || form.formState.isSubmitting || isDeletePending}
-              >
-                {form.formState.isSubmitting && (
-                  <Loader2 className="size-4 animate-spin" />
-                )}
-                Сохранить
-              </Button>
+              {isRefund ? null : (
+                <Button
+                  type="submit"
+                  disabled={!amount || form.formState.isSubmitting || isDeletePending}
+                >
+                  {form.formState.isSubmitting && (
+                    <Loader2 className="size-4 animate-spin" />
+                  )}
+                  Сохранить
+                </Button>
+              )}
             </DialogFooter>
           </form>
         </DialogContent>

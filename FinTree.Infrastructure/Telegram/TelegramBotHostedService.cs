@@ -86,8 +86,43 @@ public sealed class TelegramBotHostedService(
         if (message.From is null)
             return;
 
-        var response = await operations.ProcessOperationsAsync(message.From.Id, text, ct);
-        await SendResponseAsync(chatId, response, ct);
+        var source = new TelegramMessageRef(chatId, message.MessageId);
+
+        if (message.ReplyToMessage is { } repliedMessage)
+        {
+            var replyResponse = await operations.TryProcessReplyCommandAsync(
+                message.From.Id, source, repliedMessage.MessageId, text, ct);
+            if (replyResponse is { } handledReply)
+            {
+                await SendAndLinkResponseAsync(source, handledReply, operations, ct);
+                return;
+            }
+        }
+
+        var response = await operations.ProcessOperationsAsync(message.From.Id, source, text, ct);
+        await SendAndLinkResponseAsync(source, response, operations, ct);
+    }
+
+    /// <summary>
+    /// Отправляет ответ и привязывает его к операциям исходного сообщения: тогда "возврат" и "отмена"
+    /// работают ответом и на сообщение пользователя, и на ответ бота. Сбой привязки ответ не отменяет.
+    /// </summary>
+    private async Task SendAndLinkResponseAsync(
+        TelegramMessageRef source,
+        TelegramResponse response,
+        TelegramOperationsService operations,
+        CancellationToken ct)
+    {
+        var sent = await SendResponseAsync(source.ChatId, response, ct);
+
+        try
+        {
+            await operations.LinkBotReplyAsync(source, sent.MessageId, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Не удалось привязать ответ бота к операциям");
+        }
     }
 
     private async Task<TelegramResponse> ResolveCommandResponseAsync(
@@ -126,11 +161,9 @@ public sealed class TelegramBotHostedService(
         }
     }
 
-    private async Task SendResponseAsync(long chatId, TelegramResponse response, CancellationToken ct)
-    {
-        await botClient.SendMessage(chatId, response.Message, parseMode: TelegramParseModes.From(response.Format),
+    private Task<Message> SendResponseAsync(long chatId, TelegramResponse response, CancellationToken ct)
+        => botClient.SendMessage(chatId, response.Message, parseMode: TelegramParseModes.From(response.Format),
             cancellationToken: ct);
-    }
 
     private async Task RegisterCommandsAsync(CancellationToken ct)
     {

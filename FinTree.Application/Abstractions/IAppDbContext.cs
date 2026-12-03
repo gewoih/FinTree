@@ -21,6 +21,7 @@ public interface IAppDbContext
     DbSet<Transaction> Transactions { get; }
     DbSet<FxUsdRate> FxUsdRates { get; }
     DbSet<MonthlyRetrospective> Retrospectives { get; }
+    DbSet<TelegramMessageLink> TelegramMessageLinks { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);

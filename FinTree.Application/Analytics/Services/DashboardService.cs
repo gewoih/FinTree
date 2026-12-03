@@ -63,7 +63,7 @@ public sealed class DashboardService(
                 if (!rates.TryGetValue(rateKey, out var rate))
                     throw new InvalidOperationException(
                         $"Курс валюты {txn.Money.CurrencyCode} на {txn.OccurredAtUtc:yyyy-MM-dd} не найден в предзагруженных данных.");
-                return new ConvertedTransactionSnapshot(
+                return ConvertedTransactionSnapshot.Create(
                     txn.OccurredAtUtc,
                     txn.Type,
                     txn.Money.Amount * rate,
@@ -225,7 +225,7 @@ public sealed class DashboardService(
             month,
             health,
             new CategoryBreakdownDto(
-                CategoryItemBuilder.BuildExpenseItems(monthlyResult.ExpenseCategoryTotals, categories, monthlyResult.TotalExpenses),
+                CategoryItemBuilder.BuildExpenseItems(monthlyResult.ExpenseCategoryTotals, categories),
                 categoryDelta),
             new CategoryBreakdownDto(
                 CategoryItemBuilder.BuildIncomeItems(monthlyResult.IncomeCategoryTotals, categories, monthlyResult.TotalIncome),

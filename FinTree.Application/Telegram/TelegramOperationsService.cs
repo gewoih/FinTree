@@ -28,6 +28,8 @@ public sealed partial class TelegramOperationsService(
         "• Расход (по умолчанию): `2400 продукты`\n" +
         "• Доход: `+120000 зарплата`\n" +
         "• Перевод: `> @сбер @нал 5000`\n" +
+        "• Вернули деньги за покупку: ответьте на её сообщение словом `возврат`\n" +
+        "• Ошиблись при вводе: ответьте на сообщение словом `отмена`\n" +
         "Дополнительно: `/format` (шпаргалка), `/accounts` (счета), `/id` (Telegram ID).";
 
     private const string FormatGuideMessage =
@@ -44,6 +46,11 @@ public sealed partial class TelegramOperationsService(
         "3) Перевод (префикс >):\n" +
         "`> @сбер @нал 5000`\n" +
         "`> @сбер @binance 50000/520 ~100 обмен 09.01`\n" +
+        "\n" +
+        "4) Возврат и отмена (ответом на сообщение с операцией или на ответ бота):\n" +
+        "`возврат` - вернули всю сумму, `возврат 1500` - часть, `возврат 1500 05.12` - с датой\n" +
+        "`отмена` - удалить операцию, если ошиблись при вводе\n" +
+        "В сообщении из нескольких строк укажите номер: `возврат #2`\n" +
         "\n" +
         "Правила:\n" +
         "• Одна строка = одна операция\n" +
@@ -180,7 +187,13 @@ public sealed partial class TelegramOperationsService(
         return new TelegramResponse(string.Join("\n", lines), TelegramTextFormat.Html);
     }
 
-    public async Task<TelegramResponse> ProcessOperationsAsync(long telegramUserId, string text, CancellationToken ct)
+    /// <param name="source">Сообщение пользователя: операции привязываются к нему, чтобы потом
+    /// ответить на него "возврат" или "отмена".</param>
+    public async Task<TelegramResponse> ProcessOperationsAsync(
+        long telegramUserId,
+        TelegramMessageRef source,
+        string text,
+        CancellationToken ct)
     {
         if (!TryParseOperations(text, out var parsedOperations, out var invalidLines))
             return BuildFormatErrorResponse(invalidLines);
@@ -215,7 +228,7 @@ public sealed partial class TelegramOperationsService(
         List<OperationResult> results;
         try
         {
-            results = await ExecuteOperationsAsync(user.UserId, resolvedOperations, ct);
+            results = await ExecuteOperationsAsync(user.UserId, source, resolvedOperations, ct);
         }
         catch (Exception ex)
         {
@@ -771,8 +784,9 @@ public sealed partial class TelegramOperationsService(
         return containsMatches.Count == 1 ? containsMatches[0] : null;
     }
 
-private async Task<List<OperationResult>> ExecuteOperationsAsync(
+    private async Task<List<OperationResult>> ExecuteOperationsAsync(
         Guid userId,
+        TelegramMessageRef source,
         IReadOnlyList<ResolvedOperation> resolvedOperations,
         CancellationToken ct)
     {
@@ -785,7 +799,7 @@ private async Task<List<OperationResult>> ExecuteOperationsAsync(
             switch (resolvedOperation)
             {
                 case ResolvedTransaction resolvedTransaction:
-                    await transactionsService.CreateAsync(
+                    var transactionId = await transactionsService.CreateAsync(
                         userId,
                         new CreateTransaction(
                             resolvedTransaction.Type,
@@ -797,6 +811,8 @@ private async Task<List<OperationResult>> ExecuteOperationsAsync(
                             resolvedTransaction is { Type: TransactionType.Expense } && resolvedTransaction.Category?.IsMandatory == true),
                         ct);
 
+                    context.TelegramMessageLinks.Add(new TelegramMessageLink(
+                        userId, source.ChatId, source.MessageId, transactionId, resolvedTransaction.LineNumber));
                     results.Add(BuildTransactionResult(resolvedTransaction));
                     break;
 
@@ -805,6 +821,7 @@ private async Task<List<OperationResult>> ExecuteOperationsAsync(
             }
         }
 
+        await context.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return results;
     }

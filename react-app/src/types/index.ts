@@ -16,6 +16,8 @@ export type CategoryType = (typeof CATEGORY_TYPE)[keyof typeof CATEGORY_TYPE];
 export const TRANSACTION_TYPE = {
   Income: 'Income',
   Expense: 'Expense',
+  /** Возврат денег за покупку: уменьшает расходы категории, доходом не считается. Создаётся только из Telegram. */
+  Refund: 'Refund',
 } as const;
 
 export type TransactionType =
@@ -140,6 +142,8 @@ export interface TransactionDto {
   occurredAt: string;
   description: string | null;
   isMandatory: boolean;
+  /** Исходная покупка — только у возврата. */
+  refundOfTransactionId?: string | null;
 }
 
 export interface Transaction extends Omit<TransactionDto, 'type'> {

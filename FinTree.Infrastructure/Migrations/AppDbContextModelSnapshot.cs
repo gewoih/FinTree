@@ -18,7 +18,7 @@ namespace FinTree.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.3")
+                .HasAnnotation("ProductVersion", "10.0.8")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -465,6 +465,50 @@ namespace FinTree.Infrastructure.Migrations
                     b.ToTable("SubscriptionPayments");
                 });
 
+            modelBuilder.Entity("FinTree.Domain.Transactions.TelegramMessageLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("ChatId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("LineNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MessageId")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TransactionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TransactionId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("ChatId", "MessageId");
+
+                    b.ToTable("TelegramMessageLinks", (string)null);
+                });
+
             modelBuilder.Entity("FinTree.Domain.Transactions.Transaction", b =>
                 {
                     b.Property<Guid>("Id")
@@ -499,6 +543,9 @@ namespace FinTree.Infrastructure.Migrations
                     b.Property<DateTime>("OccurredAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("RefundOfTransactionId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("TransferId")
                         .HasColumnType("uuid");
 
@@ -523,6 +570,9 @@ namespace FinTree.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AccountId");
+
+                    b.HasIndex("RefundOfTransactionId")
+                        .HasFilter("\"RefundOfTransactionId\" IS NOT NULL");
 
                     b.ToTable("Transactions");
                 });
@@ -692,6 +742,21 @@ namespace FinTree.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("FinTree.Domain.Transactions.TelegramMessageLink", b =>
+                {
+                    b.HasOne("FinTree.Domain.Transactions.Transaction", null)
+                        .WithMany()
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FinTree.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("FinTree.Domain.Transactions.Transaction", b =>
                 {
                     b.HasOne("FinTree.Domain.Accounts.Account", "Account")
@@ -699,6 +764,11 @@ namespace FinTree.Infrastructure.Migrations
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("FinTree.Domain.Transactions.Transaction", null)
+                        .WithMany()
+                        .HasForeignKey("RefundOfTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Account");
                 });

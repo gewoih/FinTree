@@ -5,14 +5,23 @@ namespace FinTree.Application.Analytics.Services;
 
 internal static class CategoryItemBuilder
 {
+    /// <summary>
+    /// Суммы категорий чистые: возврат уменьшает категорию в месяце, когда пришли деньги.
+    /// Категория, ушедшая в ноль или минус (вернули покупку прошлого месяца), в структуру
+    /// расходов не попадает: в диаграмме нет отрицательных долей, а проценты считаются
+    /// от суммы показанных категорий и в сумме дают 100%. Общий итог месяца при этом чистый.
+    /// </summary>
     internal static List<CategoryBreakdownItemDto> BuildExpenseItems(
         IReadOnlyDictionary<Guid, CategoryTotals> totals,
-        IReadOnlyDictionary<Guid, CategoryMeta> categories,
-        decimal totalExpenses)
-        => BuildItems(
-            totals.Select(kv => (kv.Key, kv.Value.Total, kv.Value.MandatoryTotal, kv.Value.DiscretionaryTotal)),
-            categories,
-            totalExpenses);
+        IReadOnlyDictionary<Guid, CategoryMeta> categories)
+    {
+        var positive = totals
+            .Where(kv => kv.Value.Total > 0m)
+            .Select(kv => (kv.Key, kv.Value.Total, kv.Value.MandatoryTotal, kv.Value.DiscretionaryTotal))
+            .ToList();
+
+        return BuildItems(positive, categories, positive.Sum(item => item.Total));
+    }
 
     internal static List<CategoryBreakdownItemDto> BuildIncomeItems(
         IReadOnlyDictionary<Guid, decimal> totals,

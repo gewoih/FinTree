@@ -51,7 +51,7 @@ public sealed class EvolutionService(
         var liquidityExpenseTransactions = transactionSnapshots
             .Where(t => !t.IsTransfer &&
                         !investmentAccountIds.Contains(t.AccountId) &&
-                        t.Type == TransactionType.Expense &&
+                        t.Type.IsExpenseSide() &&
                         t.OccurredAtUtc >= liquidityWindowStart)
             .ToList();
 
@@ -90,7 +90,7 @@ public sealed class EvolutionService(
             transactionSnapshots.Select(t => (
                 t.AccountId,
                 t.OccurredAtUtc,
-                t.Type == TransactionType.Income ? t.Money.Amount : -t.Money.Amount)),
+                t.Type.ToBalanceDelta(t.Money.Amount))),
             adjustmentSnapshots.Select(a => (a.AccountId, a.OccurredAtUtc, a.Amount)),
             ct);
 
@@ -122,8 +122,9 @@ public sealed class EvolutionService(
                 eventIndexByAccount,
                 ct);
 
+            // Возвраты входят со знаком минус: расходы месяца чистые, как в дашборде.
             var monthExpenses = windowTransactions
-                .Where(t => t.Type == TransactionType.Expense &&
+                .Where(t => t.Type.IsExpenseSide() &&
                             t.OccurredAtUtc >= monthStart && t.OccurredAtUtc < monthEnd)
                 .ToList();
 
@@ -146,14 +147,16 @@ public sealed class EvolutionService(
                 .GroupBy(t => DateOnly.FromDateTime(t.OccurredAtUtc))
                 .ToDictionary(
                     g => g.Key,
-                    g => g.Sum(t => ConvertAmount(t.Money.CurrencyCode, t.Money.Amount, t.OccurredAtUtc)));
+                    g => g.Sum(t => t.Type.ToNetExpense(
+                        ConvertAmount(t.Money.CurrencyCode, t.Money.Amount, t.OccurredAtUtc))));
 
             var dailyDiscretionary = monthExpenses
                 .Where(t => !t.IsMandatory)
                 .GroupBy(t => DateOnly.FromDateTime(t.OccurredAtUtc))
                 .ToDictionary(
                     g => g.Key,
-                    g => g.Sum(t => ConvertAmount(t.Money.CurrencyCode, t.Money.Amount, t.OccurredAtUtc)));
+                    g => g.Sum(t => t.Type.ToNetExpense(
+                        ConvertAmount(t.Money.CurrencyCode, t.Money.Amount, t.OccurredAtUtc))));
 
             var monthTotal = dailyTotals.Values.Sum();
             var discretionaryTotal = dailyDiscretionary.Values.Sum();

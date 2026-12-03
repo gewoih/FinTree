@@ -47,7 +47,7 @@ function getSignedAmountLabel(amount: number, currencyCode: string): string {
 function getGroupNetAmount(items: TransactionDisplayRow[]): number {
   return items.reduce((sum, row) => {
     const baseAmount = row.transaction.amountInBaseCurrency ?? row.amount;
-    return sum + (row.tone === 'Income' ? baseAmount : -baseAmount);
+    return sum + (row.tone === 'Expense' ? -baseAmount : baseAmount);
   }, 0);
 }
 

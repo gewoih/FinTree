@@ -11,8 +11,8 @@ from .config import Config
 @dataclass(frozen=True)
 class Tx:
     day: date
-    kind: Literal["Income", "Expense"]
-    amount: float
+    kind: Literal["Income", "Expense", "Refund"]  # Refund — возврат денег за покупку
+    amount: float  # всегда положительная; знак задаёт kind
     category: str
     description: str
     currency: str = ""  # валюта операции (код); пусто — неизвестна
@@ -86,6 +86,20 @@ def _sum(txs, kind, pred=lambda t: True) -> float:
     return sum(t.amount for t in txs if t.kind == kind and pred(t))
 
 
+def net_expense(t: Tx) -> float:
+    """Вклад операции в расходы: возврат уменьшает расходы своей категории в день, когда пришли деньги.
+    Так же считает FinTree: доходом возврат не считается, прошлые месяцы не меняются."""
+    if t.kind == "Expense":
+        return t.amount
+    if t.kind == "Refund":
+        return -t.amount
+    return 0.0
+
+
+def _expenses(txs) -> float:
+    return sum(net_expense(t) for t in txs)
+
+
 def _between(txs, start: date, end: date) -> list[Tx]:
     return [t for t in txs if start <= t.day <= end]
 
@@ -103,7 +117,7 @@ def expected_monthly_salary(cfg: Config, month: str) -> float:
 def month_outlook(txs: list[Tx], cfg: Config, today: date) -> Outlook:
     month = _between(txs, _month_start(today), today)
     month_income = _sum(month, "Income")
-    month_expenses = _sum(month, "Expense")
+    month_expenses = _expenses(month)
     salary_received = _sum(month, "Income", lambda t: t.category == cfg.salary_category)
     remaining = max(0.0, expected_monthly_salary(cfg, month_key(today)) - salary_received)
     target = (salary_received + remaining) * cfg.save_rate
@@ -120,12 +134,14 @@ def month_outlook(txs: list[Tx], cfg: Config, today: date) -> Outlook:
 def week_summary(txs: list[Tx], cfg: Config, today: date) -> Week:
     end = today - timedelta(days=today.weekday() + 1)  # прошлое воскресенье
     start = end - timedelta(days=6)
-    week = [t for t in _between(txs, start, end) if t.kind == "Expense"]
+    week = _between(txs, start, end)
     by_category: dict[str, float] = defaultdict(float)
     for t in week:
-        by_category[t.category] += t.amount
-    top = sorted(by_category.items(), key=lambda kv: kv[1], reverse=True)[:3]
-    return Week(start=start, end=end, spent=sum(t.amount for t in week), top=top)
+        if t.kind != "Income":
+            by_category[t.category] += net_expense(t)
+    # Категория, где возвраты больше покупок, — не «главная трата недели».
+    top = sorted(((c, v) for c, v in by_category.items() if v > 0), key=lambda kv: kv[1], reverse=True)[:3]
+    return Week(start=start, end=end, spent=_expenses(week), top=top)
 
 
 HISTORY_WEEKS = 8
@@ -167,13 +183,15 @@ CONTEXT_DAYS = 91  # 13 недель
 
 def ops_context(txs: list[Tx], today: date, days: int = CONTEXT_DAYS) -> list[str]:
     """Операции за `days` дней до прошлой полной недели одной строкой каждая — контекст для поиска связей и серий.
-    Формат: «2026-11-02 -1200 Кафе: кофе» (минус — расход, плюс — доход, заметка после двоеточия, если есть)."""
+    Формат: «2026-11-02 -1200 Кафе: кофе» (минус — расход, плюс — доход, заметка после двоеточия, если есть).
+    Возврат: «2026-12-05 +5000 Одежда (возврат): ботинки» — деньги за покупку вернулись, расходы категории меньше."""
     week_start, _ = _last_full_week(today)
     lines = []
     for t in sorted(_between(txs, week_start - timedelta(days=days), week_start - timedelta(days=1)), key=lambda t: t.day):
-        sign = "+" if t.kind == "Income" else "-"
+        sign = "-" if t.kind == "Expense" else "+"
+        mark = " (возврат)" if t.kind == "Refund" else ""
         note = f": {t.description}" if t.description else ""
-        lines.append(f"{t.day.isoformat()} {sign}{round(t.amount)} {t.category}{note}")
+        lines.append(f"{t.day.isoformat()} {sign}{round(t.amount)} {t.category}{mark}{note}")
     return lines
 
 
@@ -185,7 +203,7 @@ def weekly_totals(txs: list[Tx], today: date, weeks: int = CONTEXT_DAYS // 7) ->
     rows = []
     for i in range(weeks):
         start = first_start + timedelta(days=7 * i)
-        spent = sum(t.amount for t in _between(txs, start, start + timedelta(days=6)) if t.kind == "Expense")
+        spent = _expenses(_between(txs, start, start + timedelta(days=6)))
         rows.append({"week_start": start.isoformat(), "spent": spent})
     return rows
 
@@ -197,11 +215,11 @@ def category_history(txs: list[Tx], today: date, weeks: int = HISTORY_WEEKS) -> 
     counts: dict[str, list[int]] = defaultdict(lambda: [0] * weeks)
     sums: dict[str, list[float]] = defaultdict(lambda: [0.0] * weeks)
     for t in _between(txs, first_start, last_end):
-        if t.kind != "Expense":
+        if t.kind == "Income":
             continue
         index = (t.day - first_start).days // 7
-        counts[t.category][index] += 1
-        sums[t.category][index] += t.amount
+        counts[t.category][index] += t.kind == "Expense"  # число покупок; возврат покупкой не считается
+        sums[t.category][index] += net_expense(t)
     top = sorted(sums, key=lambda c: sum(sums[c]), reverse=True)[:HISTORY_MAX_CATEGORIES]
     return {
         "weeks": [(first_start + timedelta(days=7 * i)).isoformat() for i in range(weeks)],
@@ -239,7 +257,7 @@ def month_totals(txs: list[Tx], cfg: Config, month: str) -> dict:
     period = _between(txs, start, end)
     salary = _sum(period, "Income", lambda t: t.category == cfg.salary_category)
     income = _sum(period, "Income")
-    expenses = _sum(period, "Expense")
+    expenses = _expenses(period)
     saved = income - expenses
     target = salary * cfg.save_rate
     return {
@@ -273,11 +291,11 @@ def month_category_history(txs: list[Tx], month: str, months: int = MONTH_HISTOR
     first, _ = month_bounds(keys[0])
     _, last = month_bounds(month)
     for t in _between(txs, first, last):
-        if t.kind != "Expense":
+        if t.kind == "Income":
             continue
         index = keys.index(month_key(t.day))
-        counts[t.category][index] += 1
-        sums[t.category][index] += t.amount
+        counts[t.category][index] += t.kind == "Expense"  # число покупок; возврат покупкой не считается
+        sums[t.category][index] += net_expense(t)
     order = sorted(sums, key=lambda c: (sums[c][-1], sum(sums[c])), reverse=True)
     return {"months": keys, "categories": {c: {"count": counts[c], "spent": sums[c]} for c in order}}
 

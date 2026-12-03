@@ -112,7 +112,7 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
             toUtc: toUtc,
             excludeTransfers: true,
             excludeInvestmentAccounts: true,
-            type: TransactionType.Income,
+            types: SnapshotTypesFor(TransactionType.Income),
             ct: ct);
 
         var expenseTransactions = await transactionsService.GetTransactionSnapshotsAsync(
@@ -120,7 +120,7 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
             toUtc: toUtc,
             excludeTransfers: true,
             excludeInvestmentAccounts: true,
-            type: TransactionType.Expense,
+            types: SnapshotTypesFor(TransactionType.Expense),
             ct: ct);
 
         if (incomeTransactions.Count == 0 && expenseTransactions.Count == 0)
@@ -135,8 +135,8 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
             baseCurrencyCode,
             ct);
 
-        var incomeDailyTotals = AggregateDailyTotals(incomeTransactions, rateByCurrencyAndDay);
-        var expenseDailyTotals = AggregateDailyTotals(expenseTransactions, rateByCurrencyAndDay);
+        var incomeDailyTotals = AggregateDailyTotals(incomeTransactions, TransactionType.Income, rateByCurrencyAndDay);
+        var expenseDailyTotals = AggregateDailyTotals(expenseTransactions, TransactionType.Expense, rateByCurrencyAndDay);
 
         var effectiveStartUtc = earliestTrackedAtUtc.Value > fromUtc
             ? earliestTrackedAtUtc.Value
@@ -160,6 +160,7 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
 
     private static Dictionary<DateOnly, decimal> AggregateDailyTotals(
         IEnumerable<TransactionAnalyticsSnapshot> transactions,
+        TransactionType flow,
         IReadOnlyDictionary<(string CurrencyCode, DateTime Day), decimal> rateByCurrencyAndDay)
     {
         var dailyTotals = new Dictionary<DateOnly, decimal>();
@@ -170,7 +171,7 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
             if (!rateByCurrencyAndDay.TryGetValue(rateKey, out var rate))
                 throw new InvalidOperationException(
                     $"Курс валюты {transaction.Money.CurrencyCode} на {transaction.OccurredAtUtc:yyyy-MM-dd} не найден в предзагруженных данных.");
-            var amountInBaseCurrency = transaction.Money.Amount * rate;
+            var amountInBaseCurrency = FlowAmount(flow, transaction.Type, transaction.Money.Amount * rate);
             var day = DateOnly.FromDateTime(transaction.OccurredAtUtc);
 
             if (dailyTotals.TryGetValue(day, out var current))
@@ -181,6 +182,15 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
 
         return dailyTotals;
     }
+
+    /// <summary>
+    /// Поток "расходы" читает и возвраты: средний расход считается за вычетом вернувшихся денег.
+    /// </summary>
+    private static IReadOnlyCollection<TransactionType> SnapshotTypesFor(TransactionType flow)
+        => flow == TransactionType.Expense ? TransactionTypeExtensions.ExpenseSideTypes : [flow];
+
+    private static decimal FlowAmount(TransactionType flow, TransactionType type, decimal amount)
+        => flow == TransactionType.Expense ? type.ToNetExpense(amount) : amount;
 
     private static IReadOnlyList<decimal> BuildDenseDailySeries(
         IReadOnlyDictionary<DateOnly, decimal> dailyTotals,
@@ -221,7 +231,7 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
             toUtc: atUtc,
             excludeTransfers: true,
             excludeInvestmentAccounts: true,
-            type: type,
+            types: SnapshotTypesFor(type),
             ct: ct);
 
         if (transactions.Count == 0)
@@ -240,7 +250,7 @@ public sealed class CashflowAverageService(TransactionsService transactionsServi
             if (!rateByCurrencyAndDay.TryGetValue(rateKey, out var rate))
                 throw new InvalidOperationException(
                     $"Курс валюты {transaction.Money.CurrencyCode} на {transaction.OccurredAtUtc:yyyy-MM-dd} не найден в предзагруженных данных.");
-            var amountInBaseCurrency = transaction.Money.Amount * rate;
+            var amountInBaseCurrency = FlowAmount(type, transaction.Type, transaction.Money.Amount * rate);
             var day = DateOnly.FromDateTime(transaction.OccurredAtUtc);
 
             if (dailyTotals.TryGetValue(day, out var current))

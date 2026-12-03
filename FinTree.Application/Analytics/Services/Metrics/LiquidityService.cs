@@ -66,9 +66,7 @@ public sealed class LiquidityService(
                 group => group
                     .Select(transaction => new
                     {
-                        Delta = transaction.Type == TransactionType.Income
-                            ? transaction.Money.Amount
-                            : -transaction.Money.Amount,
+                        Delta = transaction.Type.ToBalanceDelta(transaction.Money.Amount),
                         transaction.OccurredAtUtc,
                     })
                     .OrderBy(transaction => transaction.OccurredAtUtc)

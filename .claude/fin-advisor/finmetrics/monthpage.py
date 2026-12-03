@@ -48,7 +48,8 @@ def _groups(report: dict, raw) -> list[dict]:
     if not isinstance(raw, list) or not 2 <= len(raw) <= 4:
         raise ValueError("groups: нужно от 2 до 4 групп")
     ops = report["ops"]
-    expense_ids = {i for i, o in enumerate(ops) if o["kind"] == "Expense"}
+    # Возврат можно отнести в группу его покупки; не отнесённый уходит в rest. Сумма группы чистая.
+    expense_ids = {i for i, o in enumerate(ops) if o["kind"] in ("Expense", "Refund")}
     taken: dict[int, str] = {}
     rest = [g for g in raw if g.get("kind") == "rest"]
     if len(rest) != 1:
@@ -65,7 +66,7 @@ def _groups(report: dict, raw) -> list[dict]:
             raise ValueError(f"groups: у группы «{name}» нет списка ops")
         for i in ids:
             if not isinstance(i, int) or i not in expense_ids:
-                raise ValueError(f"groups: «{name}» — индекс {i!r} не расходная операция из ops")
+                raise ValueError(f"groups: «{name}» — индекс {i!r} не расход и не возврат из ops")
             if i in taken:
                 raise ValueError(f"groups: операция {i} уже в группе «{taken[i]}»")
             taken[i] = name
@@ -73,8 +74,8 @@ def _groups(report: dict, raw) -> list[dict]:
     for g in result:
         if g["kind"] == "rest":
             g["ids"] = sorted(expense_ids - taken.keys())
-        g["amount"] = sum(ops[i]["amount"] for i in g["ids"])
-        g["count"] = len(g["ids"])
+        g["amount"] = sum(-ops[i]["amount"] if ops[i]["kind"] == "Refund" else ops[i]["amount"] for i in g["ids"])
+        g["count"] = sum(ops[i]["kind"] == "Expense" for i in g["ids"])
     return result
 
 
@@ -173,12 +174,15 @@ class _View:
         total = self.totals["expenses"]
         if total <= 0:
             return ""
+        # Группа может уйти в минус, если в неё отнесён возврат покупки прошлого месяца: такую не рисуем,
+        # а доли считаем от суммы показанных групп, чтобы легенда давала 100%.
         shown = [g for g in self.groups if g["amount"] > 0]
-        segs = "".join(f'<span class="seg {g["kind"]}" style="flex:{g["amount"] / total:.4f}">{_k(g["amount"])}</span>'
+        shown_total = sum(g["amount"] for g in shown)
+        segs = "".join(f'<span class="seg {g["kind"]}" style="flex:{g["amount"] / shown_total:.4f}">{_k(g["amount"])}</span>'
                        for g in shown)
         legend = "".join(
             f'<div class="lg"><span class="sw {g["kind"]}"></span><span><b>{_text(g["name"])}</b>{_note(g["note"])}</span>'
-            f'<span class="num">{_pct(g["amount"], total)}%</span></div>' for g in shown)
+            f'<span class="num">{_pct(g["amount"], shown_total)}%</span></div>' for g in shown)
         head = f"{_k(total)} тыс. за месяц" + (f", из них {_k(self.fixed)} — обязательные" if self.fixed else "")
         return f"""<section><div class="eyebrow">Куда ушли деньги</div><h2>{head}</h2>
 <div class="stack" role="img" aria-label="Структура трат">{segs}</div><div class="legend">{legend}</div></section>"""
@@ -189,7 +193,8 @@ class _View:
         if not group or not info:
             return ""
         ops = self.r["ops"]
-        top = sorted(group["ids"], key=lambda i: -ops[i]["amount"])[:4]
+        purchases = [i for i in group["ids"] if ops[i]["kind"] == "Expense"]
+        top = sorted(purchases, key=lambda i: -ops[i]["amount"])[:4]
         buys = "".join(f'<li><span>{_text(ops[i]["description"] or ops[i]["category"])}</span>'
                        f'<span class="num">{_k1(ops[i]["amount"])}</span></li>' for i in top)
         text = f"<p>{_text(info['text'])}</p>" if info.get("text") else ""

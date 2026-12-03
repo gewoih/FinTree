@@ -222,7 +222,7 @@ public sealed class AccountsService(
                 g => g.Key,
                 g => g.Select(t => new CashFlowEvent(
                         NormalizeUtc(t.OccurredAt),
-                        t.Type == TransactionType.Income ? t.Money.Amount : -t.Money.Amount))
+                        t.Type.ToBalanceDelta(t.Money.Amount)))
                     .OrderBy(x => x.OccurredAt)
                     .ToList());
 

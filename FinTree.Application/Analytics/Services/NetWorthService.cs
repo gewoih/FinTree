@@ -95,7 +95,7 @@ public sealed class NetWorthService(
             rawTransactions.Select(t => (
                 t.AccountId,
                 t.OccurredAtUtc,
-                t.Type == TransactionType.Income ? t.Money.Amount : -t.Money.Amount)),
+                t.Type.ToBalanceDelta(t.Money.Amount))),
             rawAdjustments.Select(a => (a.AccountId, a.OccurredAtUtc, a.Amount)),
             ct);
 

@@ -83,7 +83,7 @@ export function buildTransactionRows(
       accountName: account?.name ?? 'Счёт недоступен',
       amount: transaction.amount,
       currencyCode: account?.currencyCode ?? transaction.originalCurrencyCode ?? 'RUB',
-      tone: transaction.type === 'Income' ? 'Income' : 'Expense',
+      tone: getTransactionTone(transaction.type),
       categoryName: isUncategorized ? null : category!.name,
       categoryColor: isUncategorized ? UNCATEGORIZED_COLOR : getCategoryColorToken(category!.id),
       categoryIcon: isUncategorized ? null : normalizeCategoryIconKey(category!.icon),
@@ -130,13 +130,24 @@ export function countActiveTransactionFilters(filters: TransactionFiltersValue):
   ].filter(Boolean).length;
 }
 
+function getTransactionTone(type: TransactionDto['type']): TransactionDisplayRow['tone'] {
+  if (type === 'Income') {
+    return 'Income';
+  }
+
+  return type === 'Refund' ? 'Refund' : 'Expense';
+}
+
+/** Чистые расходы: возврат уменьшает сумму, как в аналитике. */
 export function getExpenseSummaryAmount(transactions: TransactionDto[]): number {
   return transactions.reduce((sum, item) => {
-    if (item.type !== 'Expense') {
-      return sum;
+    const amount = item.amountInBaseCurrency ?? item.amount;
+
+    if (item.type === 'Expense') {
+      return sum + amount;
     }
 
-    return sum + (item.amountInBaseCurrency ?? item.amount);
+    return item.type === 'Refund' ? sum - amount : sum;
   }, 0);
 }
 

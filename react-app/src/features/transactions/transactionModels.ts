@@ -23,7 +23,7 @@ export type TransactionDisplayRow = {
   accountName: string;
   amount: number;
   currencyCode: string;
-  tone: 'Income' | 'Expense';
+  tone: 'Income' | 'Expense' | 'Refund';
   categoryName: string | null;
   categoryColor: string;
   categoryIcon: string | null;

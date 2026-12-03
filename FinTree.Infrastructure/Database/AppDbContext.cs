@@ -24,6 +24,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<FxUsdRate> FxUsdRates => Set<FxUsdRate>();
     public DbSet<MonthlyRetrospective> Retrospectives => Set<MonthlyRetrospective>();
+    public DbSet<TelegramMessageLink> TelegramMessageLinks => Set<TelegramMessageLink>();
 
     public Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)
         => Database.BeginTransactionAsync(cancellationToken);
@@ -40,6 +41,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
         ConfigureSubscriptionPayments(modelBuilder);
         ConfigureUsers(modelBuilder);
         ConfigureRetrospectives(modelBuilder);
+        ConfigureTransactions(modelBuilder);
+        ConfigureTelegramMessageLinks(modelBuilder);
         ApplySoftDeleteQueryFilters(modelBuilder);
     }
 
@@ -112,6 +115,37 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : Ident
                 .HasForeignKey(x => x.UserId)
                 .OnDelete(DeleteBehavior.Cascade)
                 .IsRequired();
+        });
+    }
+
+    private static void ConfigureTransactions(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Transaction>(entity =>
+        {
+            // Возврат ссылается на исходный расход. Restrict: покупку с возвратами нельзя стереть физически.
+            entity.HasOne<Transaction>()
+                .WithMany()
+                .HasForeignKey(x => x.RefundOfTransactionId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.RefundOfTransactionId)
+                .HasFilter("\"RefundOfTransactionId\" IS NOT NULL");
+        });
+    }
+
+    private static void ConfigureTelegramMessageLinks(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<TelegramMessageLink>(entity =>
+        {
+            entity.ToTable("TelegramMessageLinks");
+            entity.HasIndex(x => new { x.ChatId, x.MessageId });
+            entity.HasOne<Transaction>()
+                .WithMany()
+                .HasForeignKey(x => x.TransactionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 

@@ -25,8 +25,10 @@ export function TransactionRow({
   onToggleMandatory,
 }: TransactionRowProps) {
   const isExpense = row.tone === 'Expense';
+  const isRefund = row.tone === 'Refund';
+  const isInflow = row.tone !== 'Expense';
   const isMandatory = isExpense && row.transaction.isMandatory;
-  const metaText = [row.accountName, row.transaction.description?.trim()]
+  const metaText = [isRefund ? 'Возврат' : null, row.accountName, row.transaction.description?.trim()]
     .filter(Boolean)
     .join(' · ');
   const accountAmountLabel =
@@ -70,12 +72,12 @@ export function TransactionRow({
         <div
           className={cn(
             'inline-flex items-center gap-1 text-base font-semibold [font-variant-numeric:tabular-nums]',
-            row.tone === 'Income'
+            isInflow
               ? 'text-[var(--ft-success-400)]'
               : 'text-[var(--ft-danger-400)]',
           )}
         >
-          {row.tone === 'Income' ? '+' : '−'}
+          {isInflow ? '+' : '−'}
           {formatCurrency(
             Math.abs(row.transaction.amountInBaseCurrency ?? row.amount),
             row.transaction.amountInBaseCurrency != null
